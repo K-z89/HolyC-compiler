@@ -60,6 +60,12 @@ fn user_function_may_shadow_runtime_macro() {
 }
 
 #[test]
+fn named_sizeof_and_unknown_cast_types_are_checked() {
+    ok("class Point { I64 x; }; U0 Main() { I64 size = sizeof(Point); }");
+    err("U0 Main() { I64 x = (MissingType)1; }");
+}
+
+#[test]
 fn compatibility_doc_only_lists_helpers_the_runtime_provides() {
     let root = env!("CARGO_MANIFEST_DIR");
     let doc = std::fs::read_to_string(format!("{root}/HOLYC_COMPATIBILITY.md")).unwrap();

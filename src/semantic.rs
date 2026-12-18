@@ -130,6 +130,23 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
         }
     }
 
+    for item in program {
+        match item {
+            TopLevel::Fn(f) => {
+                for param in &f.params {
+                    if let Some(default) = &param.default {
+                        check_expr_types(default, &types)?;
+                    }
+                }
+                check_stmt_types(&f.body, &types)?;
+            }
+            TopLevel::Global {
+                init: Some(expr), ..
+            } => check_expr_types(expr, &types)?,
+            _ => {}
+        }
+    }
+
     // Names visible everywhere: functions, globals and runtime-provided identifiers.
     let mut known: HashSet<String> = runtime_names();
     for item in program {
@@ -189,7 +206,7 @@ fn runtime_names() -> HashSet<String> {
             }
         } else if line.starts_with("static inline") {
             if let Some(open) = line.find('(') {
-                let head = &line[..open];
+                let head = line[..open].trim_end();
                 let name: String = head
                     .chars()
                     .rev()
@@ -251,7 +268,11 @@ fn check_expr_idents(
         }
         ExprKind::Call(name, args) => {
             if !is_declared(name, scopes, known) {
-                bail!("function '{}': call to undeclared function '{}'", function, name);
+                bail!(
+                    "function '{}': call to undeclared function '{}'",
+                    function,
+                    name
+                );
             }
             for a in args {
                 rec(a)?;
@@ -375,6 +396,97 @@ fn check_type(ty: &Type, types: &HashSet<&str>) -> Result<()> {
         Type::Array(inner, _) => check_type(inner, types),
         _ => Ok(()),
     }
+}
+
+fn check_expr_types(expr: &Expr, types: &HashSet<&str>) -> Result<()> {
+    let rec = |e: &Expr| check_expr_types(e, types);
+    match expr {
+        ExprKind::Cast(ty, inner) => {
+            check_type(ty, types)?;
+            rec(inner)
+        }
+        ExprKind::SizeOf(ty) => check_type(ty, types),
+        ExprKind::Unary(_, inner)
+        | ExprKind::PostIncDec(inner, _)
+        | ExprKind::AddrOf(inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::ArrowField(inner, _)
+        | ExprKind::SizeOfExpr(inner) => rec(inner),
+        ExprKind::Binary(_, left, right)
+        | ExprKind::Assign(left, right)
+        | ExprKind::CompoundAssign(_, left, right)
+        | ExprKind::Index(left, right) => {
+            rec(left)?;
+            rec(right)
+        }
+        ExprKind::Ternary(cond, yes, no) => {
+            rec(cond)?;
+            rec(yes)?;
+            rec(no)
+        }
+        ExprKind::Call(_, args) => {
+            for arg in args {
+                rec(arg)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_stmt_types(stmts: &[Stmt], types: &HashSet<&str>) -> Result<()> {
+    for stmt in stmts {
+        match stmt {
+            StmtKind::ExprStmt(expr) | StmtKind::Return(Some(expr)) => {
+                check_expr_types(expr, types)?
+            }
+            StmtKind::VarDecl {
+                init: Some(expr), ..
+            } => check_expr_types(expr, types)?,
+            StmtKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                check_expr_types(cond, types)?;
+                check_stmt_types(then_branch, types)?;
+                if let Some(branch) = else_branch {
+                    check_stmt_types(branch, types)?;
+                }
+            }
+            StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
+                check_expr_types(cond, types)?;
+                check_stmt_types(body, types)?;
+            }
+            StmtKind::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if let Some(init) = init {
+                    check_stmt_types(std::slice::from_ref(init.as_ref()), types)?;
+                }
+                if let Some(cond) = cond {
+                    check_expr_types(cond, types)?;
+                }
+                if let Some(step) = step {
+                    check_expr_types(step, types)?;
+                }
+                check_stmt_types(body, types)?;
+            }
+            StmtKind::Block(body) => check_stmt_types(body, types)?,
+            StmtKind::Switch { subject, cases } => {
+                check_expr_types(subject, types)?;
+                for (_, body) in cases {
+                    check_stmt_types(body, types)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Check duplicate local declarations within lexical scopes. Nested blocks may
@@ -553,7 +665,9 @@ mod tests {
     }
     #[test]
     fn rejects_undeclared_identifier() {
-        let p = vec![function(vec![StmtKind::Return(Some(ExprKind::Ident("y".into())))])];
+        let p = vec![function(vec![StmtKind::Return(Some(ExprKind::Ident(
+            "y".into(),
+        )))])];
         let err = validate(&p).unwrap_err().to_string();
         assert!(err.contains("undeclared identifier 'y'"), "{err}");
     }
@@ -568,6 +682,14 @@ mod tests {
             )),
         ])];
         assert!(validate(&p).is_ok());
+    }
+
+    #[test]
+    fn runtime_names_include_inline_functions_with_spacing_before_parameters() {
+        let names = runtime_names();
+        for name in ["Bt", "Bts", "Btr", "Btc", "holycc_bit_test"] {
+            assert!(names.contains(name), "runtime name {name} is missing");
+        }
     }
 
     #[test]

@@ -763,10 +763,6 @@ impl SsaFunction {
                                     changed = true;
                                     continue;
                                 }
-                                Some(Reduced::Shl(x, k)) => {
-                                    stats.strength_reduced += 1;
-                                    (BinaryOp::Shl, x, Operand::Constant(k))
-                                }
                                 None => (op, lhs, rhs),
                             };
                             let (key_lhs, key_rhs) =
@@ -929,12 +925,12 @@ fn may_trap(kind: &InstructionKind) -> bool {
 
 enum Reduced {
     To(Operand),
-    Shl(Operand, i64),
 }
 
 /// Algebraic identities that are exact for 64-bit wrapping arithmetic:
 /// `x+0`, `x-0`, `x*1`, `x/1`, `x|0`, `x^0`, `x<<0`, `x>>0` -> `x`;
-/// `x*0`, `x&0`, `x%1` -> `0`; `x * 2^k` -> `x << k`.
+/// `x*0`, `x&0`, `x%1` -> `0`. Multiplication is not reduced to a signed
+/// left shift because shifting a negative value is undefined in C.
 /// Division by a non-zero constant never traps (-1 is not reduced).
 fn strength_reduce(op: BinaryOp, lhs: &Operand, rhs: &Operand) -> Option<Reduced> {
     use BinaryOp::*;
@@ -960,12 +956,6 @@ fn strength_reduce(op: BinaryOp, lhs: &Operand, rhs: &Operand) -> Option<Reduced
         }
         (Mul, _, Some(0)) | (Mul, Some(0), _) | (And, _, Some(0)) | (And, Some(0), _) => zero(),
         (Rem, _, Some(1)) => zero(),
-        (Mul, _, Some(c)) if c > 1 && (c & (c - 1)) == 0 => {
-            Some(Reduced::Shl(lhs.clone(), c.trailing_zeros() as i64))
-        }
-        (Mul, Some(c), _) if c > 1 && (c & (c - 1)) == 0 => {
-            Some(Reduced::Shl(rhs.clone(), c.trailing_zeros() as i64))
-        }
         _ => None,
     }
 }
@@ -1421,16 +1411,39 @@ mod strength_tests {
     }
 
     #[test]
-    fn multiply_by_power_of_two_becomes_shift() {
-        let f = one(BinaryOp::Mul, Operand::Constant(8), Operand::Value(0));
-        assert!(f.blocks[0].instructions.iter().any(|i| matches!(
-            &i.kind,
+    fn signed_multiply_by_power_of_two_is_not_rewritten_as_shift() {
+        let mut f = SsaFunction {
+            entry: 0,
+            value_count: 2,
+            blocks: vec![SsaBlock {
+                id: 0,
+                instructions: vec![
+                    Instruction {
+                        result: 0,
+                        kind: InstructionKind::Parameter {
+                            variable: "x".into(),
+                        },
+                    },
+                    Instruction {
+                        result: 1,
+                        kind: InstructionKind::Binary {
+                            op: BinaryOp::Mul,
+                            lhs: Operand::Value(0),
+                            rhs: Operand::Constant(8),
+                        },
+                    },
+                ],
+                successors: vec![],
+            }],
+        };
+        assert_eq!(f.optimize_with_roots(&[1]).unwrap().strength_reduced, 0);
+        assert!(matches!(
+            &f.blocks[0].instructions[1].kind,
             InstructionKind::Binary {
-                op: BinaryOp::Shl,
-                rhs: Operand::Constant(3),
+                op: BinaryOp::Mul,
                 ..
             }
-        )));
+        ));
     }
 
     #[test]

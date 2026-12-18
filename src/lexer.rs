@@ -118,7 +118,8 @@ impl<'a> Lexer<'a> {
     fn bump(&mut self) -> u8 {
         let c = self.peek();
         self.pos += 1;
-        if c == b'\n' {
+        let previous_is_cr = self.pos >= 2 && self.src[self.pos - 2] == b'\r';
+        if c == b'\r' || (c == b'\n' && !previous_is_cr) {
             self.line += 1;
         }
         c
@@ -131,7 +132,7 @@ impl<'a> Lexer<'a> {
                     self.bump();
                 }
                 b'/' if self.peek2() == b'/' => {
-                    while self.peek() != b'\n' && self.peek() != 0 {
+                    while !matches!(self.peek(), b'\n' | b'\r' | 0) {
                         self.bump();
                     }
                 }
@@ -554,5 +555,25 @@ mod tests {
     fn keeps_utf8_text_in_strings_intact() {
         let tokens = Lexer::new("\"سلام\"").tokenize().unwrap();
         assert_eq!(tokens[0].0, Tok::Str("سلام".to_string()));
+    }
+
+    #[test]
+    fn tracks_all_supported_newline_sequences() {
+        let tokens = Lexer::new("I64 a;\rI64 b;\r\nI64 c;").tokenize().unwrap();
+        let identifiers: Vec<_> = tokens
+            .iter()
+            .filter_map(|(tok, line)| match tok {
+                Tok::Ident(name) => Some((name.as_str(), *line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(identifiers, [("a", 1), ("b", 2), ("c", 3)]);
+    }
+
+    #[test]
+    fn line_comments_stop_at_carriage_return() {
+        let tokens = Lexer::new("// comment\rI64 value;").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::TyI64);
+        assert_eq!(tokens[0].1, 2);
     }
 }

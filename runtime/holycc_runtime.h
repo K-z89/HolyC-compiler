@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <strings.h>
 #include <unistd.h>
+#include <errno.h>
 
 /* -- I/O -- */
 #define Print printf
@@ -58,8 +59,9 @@
 #define MemEq(a,b,n)     (memcmp((a), (b), (n)) == 0)
 
 /* -- math -- */
-#define Abs(x) ({ __typeof__(x) holycc_x_ = (x); \
-    holycc_x_ < 0 ? (__typeof__(x))(-(U64)holycc_x_) : holycc_x_; })
+#define Abs(x) _Generic((x), F64: fabs((F64)(x)), \
+    default: ({ __typeof__(x) holycc_x_ = (x); \
+    holycc_x_ < 0 ? (__typeof__(x))(-(U64)holycc_x_) : holycc_x_; }))
 #define Min(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ < holycc_b_ ? holycc_a_ : holycc_b_; })
 #define Max(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ > holycc_b_ ? holycc_a_ : holycc_b_; })
 #define Lerp(a, b, t) ({ __typeof__(a) holycc_a_ = (a); holycc_a_ + (((b) - holycc_a_) * (t)); })
@@ -79,17 +81,33 @@
 
 /* -- randomness / time -- */
 #define RandU32()        ((U32)rand())
+static inline U64 holycc_random_u64(void) {
+    U64 range = (U64)RAND_MAX + 1;
+    unsigned bits = 0;
+    while (range > 1) { ++bits; range >>= 1; }
+    if (bits == 0) return 0;
+    U64 mask = (UINT64_C(1) << bits) - 1;
+    U64 value = 0;
+    unsigned filled = 0;
+    while (filled < 64) {
+        U64 digit;
+        do { digit = (U64)rand(); } while (digit > mask);
+        unsigned take = bits < 64 - filled ? bits : 64 - filled;
+        U64 part_mask = (UINT64_C(1) << take) - 1;
+        value |= (digit & part_mask) << filled;
+        filled += take;
+    }
+    return value;
+}
 static inline I64 HC_RandRange(I64 lo, I64 hi) {
     if (hi < lo) { I64 t = lo; lo = hi; hi = t; }
     U64 span = (U64)hi - (U64)lo + 1;
-    if (span == 0) return (I64)(((U64)rand() << 32) ^ (U64)rand());
+    if (span == 0) return (I64)holycc_random_u64();
     /* Unbiased rejection sampling: discard values >= largest multiple of span. */
     U64 limit = UINT64_MAX - (UINT64_MAX % span);
-    U64 r = ((U64)rand() << 32) ^ (U64)rand();
-    while (r >= limit) {
-        r = ((U64)rand() << 32) ^ (U64)rand();
-    }
-    return lo + (I64)(r % span);
+    U64 r;
+    do { r = holycc_random_u64(); } while (r >= limit);
+    return (I64)((U64)lo + (r % span));
 }
 #define RandRange(lo, hi) HC_RandRange((I64)(lo), (I64)(hi))
 #define RandSeed(s)      srand((unsigned int)(s))
@@ -113,9 +131,18 @@ static inline I64 HC_RandRange(I64 lo, I64 hi) {
     bsearch((key), (base), (size_t)(n), (size_t)(size), (cmp))
 
 /* -- bit helpers -- */
-#define BitTest(x, n)    (((x) >> (n)) & 1)
-#define BitSet(x, n)     ((x) |  (1ULL << (n)))
-#define BitClr(x, n)     ((x) & ~(1ULL << (n)))
+static inline I64 holycc_bit_test(U64 value, I64 bit) {
+    return bit < 0 || bit >= 64 ? 0 : (I64)((value >> (unsigned)bit) & 1);
+}
+static inline U64 holycc_bit_set(U64 value, I64 bit) {
+    return bit < 0 || bit >= 64 ? value : value | (UINT64_C(1) << (unsigned)bit);
+}
+static inline U64 holycc_bit_clear(U64 value, I64 bit) {
+    return bit < 0 || bit >= 64 ? value : value & ~(UINT64_C(1) << (unsigned)bit);
+}
+#define BitTest(x, n)    holycc_bit_test((U64)(x), (I64)(n))
+#define BitSet(x, n)     holycc_bit_set((U64)(x), (I64)(n))
+#define BitClr(x, n)     holycc_bit_clear((U64)(x), (I64)(n))
 #define Clamp(x, lo, hi) ({ __typeof__(x) holycc_v_ = (x); \
     __typeof__(lo) holycc_l_ = (lo); __typeof__(hi) holycc_h_ = (hi); \
     holycc_v_ < holycc_l_ ? holycc_l_ : (holycc_v_ > holycc_h_ ? holycc_h_ : holycc_v_); })
@@ -131,10 +158,10 @@ static inline I64 holycc_ipow(I64 b, I64 e) {
     default: _Generic((b), F64: pow((F64)(a), (F64)(b)), default: holycc_ipow((I64)(a), (I64)(b))))
 
 /* -- real HolyC bit ops: act on a bit-array through a pointer, return the OLD bit -- */
-static inline I64 Bt (void *a, I64 n) { return (((U8*)a)[n >> 3] >> (n & 7)) & 1; }
-static inline I64 Bts(void *a, I64 n) { U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p |= m;  return o; }
-static inline I64 Btr(void *a, I64 n) { U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p &= (U8)~m; return o; }
-static inline I64 Btc(void *a, I64 n) { U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p ^= m;  return o; }
+static inline I64 Bt (void *a, I64 n) { return (!a || n < 0) ? 0 : ((((U8*)a)[n >> 3] >> (n & 7)) & 1); }
+static inline I64 Bts(void *a, I64 n) { if (!a || n < 0) return 0; U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p |= m;  return o; }
+static inline I64 Btr(void *a, I64 n) { if (!a || n < 0) return 0; U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p &= (U8)~m; return o; }
+static inline I64 Btc(void *a, I64 n) { if (!a || n < 0) return 0; U8 *p = (U8*)a + (n >> 3); U8 m = (U8)(1u << (n & 7)); I64 o = (*p & m) != 0; *p ^= m;  return o; }
 static inline I64 Bsf(I64 v) { return v ? (I64)__builtin_ctzll((unsigned long long)v) : -1; }
 static inline I64 Bsr(I64 v) { return v ? 63 - (I64)__builtin_clzll((unsigned long long)v) : -1; }
 #define BCnt(v)          ((I64)__builtin_popcountll((unsigned long long)(v)))
@@ -147,7 +174,8 @@ static inline I64 Bsr(I64 v) { return v ? 63 - (I64)__builtin_clzll((unsigned lo
 #define Tan(x)           tan(x)
 #define ATan(x)          atan(x)
 #define Round(x)         round(x)
-#define Sign(x)          (((x) > 0) - ((x) < 0))
+#define Sign(x) ({ __typeof__(x) holycc_sign_x_ = (x); \
+    (holycc_sign_x_ > 0) - (holycc_sign_x_ < 0); })
 #define ToI64(x)         ((I64)(x))
 #define ToF64(x)         ((F64)(x))
 #define ToUpper(c)       toupper((int)(c))
@@ -163,11 +191,22 @@ static inline I64 Bsr(I64 v) { return v ? 63 - (I64)__builtin_clzll((unsigned lo
 
 /* -- time / sound / randomness extras -- */
 static inline F64 holycc_ts(void) {
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    struct timespec ts = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0.0;
     return (F64)ts.tv_sec + (F64)ts.tv_nsec / 1e9;
 }
 #define tS()             holycc_ts()
-#define Sleep(ms)        usleep((useconds_t)((ms) * 1000))
+static inline void holycc_sleep_ms(I64 milliseconds) {
+    while (milliseconds > 0) {
+        I64 chunk = milliseconds > INT64_C(86400000) ? INT64_C(86400000) : milliseconds;
+        struct timespec req = { (time_t)(chunk / 1000), (long)((chunk % 1000) * 1000000) };
+        int result;
+        do { result = nanosleep(&req, &req); } while (result != 0 && errno == EINTR);
+        if (result != 0) return;
+        milliseconds -= chunk;
+    }
+}
+#define Sleep(ms)        holycc_sleep_ms((I64)(ms))
 #define Beep()           (putchar('\a'), fflush(stdout))
 #define Rand()           ((F64)rand() / ((F64)RAND_MAX + 1.0))
 
@@ -401,8 +440,22 @@ static inline int holycc_buffer_reserve(HolyCCBuffer *b, size_t extra) {
     return 1;
 }
 static inline int holycc_buffer_append(HolyCCBuffer *b, const void *data, size_t n) {
-    if (!b || (!data && n) || !holycc_buffer_reserve(b, n)) return 0;
-    if (n) memcpy(b->data + b->len, data, n);
+    if (!b || (!data && n)) return 0;
+    size_t source_offset = 0;
+    int source_is_internal = 0;
+    if (n && b->data && data) {
+        uintptr_t base = (uintptr_t)b->data, source = (uintptr_t)data;
+        if (source >= base && source - base < b->capacity) {
+            source_offset = (size_t)(source - base);
+            if (n > b->capacity - source_offset) return 0;
+            source_is_internal = 1;
+        }
+    }
+    if (!holycc_buffer_reserve(b, n)) return 0;
+    if (n) {
+        const void *source = source_is_internal ? b->data + source_offset : data;
+        memmove(b->data + b->len, source, n);
+    }
     b->len += n; return 1;
 }
 static inline void holycc_buffer_clear(HolyCCBuffer *b) { if (b) b->len = 0; }

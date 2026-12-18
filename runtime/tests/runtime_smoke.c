@@ -12,7 +12,22 @@ int main(void) {
     if (Bts(bits, 9) != 0 || Bt(bits, 9) != 1) return 1;
     if (Btc(bits, 9) != 1 || Bt(bits, 9) != 0) return 2;
     if (Bts(bits, 3) != 0 || Btr(bits, 3) != 1) return 3;
+    if (Bt(NULL, 0) || Bts(NULL, -1) || Btr(NULL, -1) || Btc(NULL, -1)) return 40;
+    if (BitSet(0, 5) != 32 || BitClr(32, 5) != 0 || BitTest(32, 5) != 1) return 38;
+    if (BitSet(7, 64) != 7 || BitClr(7, -1) != 7 ||
+        BitTest(UINT64_MAX, 64) != 0 || BitTest(UINT64_MAX, -1) != 0) return 39;
+    if (RandRange(7, 7) != 7 || RandRange(10, -10) < -10 || RandRange(10, -10) > 10) return 41;
+    if (RandRange(INT64_MIN, 0) < INT64_MIN || RandRange(INT64_MIN, 0) > 0) return 42;
+    for (int i = 0; i < 100; ++i) {
+        I64 random = RandRange(0, INT64_C(4294967295));
+        if (random < 0 || random > INT64_C(4294967295)) return 43;
+    }
     if (holycc_ipow(2, 10) != 1024) return 4;
+    I64 sign_value = 0;
+    if (Sign(sign_value++) != 0 || sign_value != 1) return 46;
+    if (Abs(-1.5) != 1.5 || Abs(-7) != 7) return 47;
+    Sleep(0);
+    Sleep(-1);
     if (Clamp(12, 0, 10) != 10 || Clamp(-2, 0, 10) != 0) return 5;
     if (Lerp(2.0, 6.0, 0.5) != 4.0 || Mod(7.0, 4.0) != 3.0 || !IsFinite(1.0)) return 21;
     if (StrLen("holycc") != 6 || StrCmp("a", "b") >= 0) return 6;
@@ -83,6 +98,16 @@ int main(void) {
     if (buffer.len != 0 || !BufferAppend(&buffer, "ok", 2)) return 33;
     BufferFree(&buffer);
     if (buffer.data || buffer.len || buffer.capacity) return 34;
+
+    HolyCCBuffer self_append = {0};
+    char initial[60];
+    memset(initial, 'a', sizeof(initial));
+    if (!BufferAppend(&self_append, initial, sizeof(initial))) return 44;
+    const unsigned char *old_data = self_append.data;
+    if (!BufferAppend(&self_append, old_data, self_append.len) ||
+        self_append.len != 2 * sizeof(initial) ||
+        memcmp(self_append.data, self_append.data + sizeof(initial), sizeof(initial)) != 0) return 45;
+    BufferFree(&self_append);
 
     if (CRC32("123456789", 9) != UINT32_C(0xCBF43926)) return 35;
     if (!UTF8Valid("HolyCC", 6) || !UTF8Valid("\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7", 10) ||

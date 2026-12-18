@@ -128,12 +128,21 @@ impl Checker<'_> {
             Ident(n) => self
                 .lookup(n)
                 .ok_or_else(|| self.err(format!("cannot infer type of identifier '{}'", n))),
-            SizeOf(_) | SizeOfExpr(_) => Ok(Type::U64),
+            SizeOf(_) => Ok(Type::U64),
+            SizeOfExpr(x) => {
+                self.expr(x)?;
+                Ok(Type::U64)
+            }
             Cast(t, x) => {
                 self.expr(x)?;
                 Ok(t.clone())
             }
-            AddrOf(x) => Ok(Type::Ptr(Box::new(self.expr(x)?))),
+            AddrOf(x) => {
+                if !lvalue(x) {
+                    return Err(self.err("address-of operand is not an lvalue"));
+                }
+                Ok(Type::Ptr(Box::new(self.expr(x)?)))
+            }
             Deref(x) => match self.expr(x)? {
                 Type::Ptr(t) => Ok(*t),
                 t => Err(self.err(format!("cannot dereference {:?}", t))),
@@ -162,6 +171,9 @@ impl Checker<'_> {
             }
             PostIncDec(x, _) => {
                 let t = self.expr(x)?;
+                if !lvalue(x) {
+                    return Err(self.err("increment/decrement target is not an lvalue"));
+                }
                 if numeric(&t) || matches!(t, Type::Ptr(_)) {
                     Ok(t)
                 } else {
@@ -178,6 +190,9 @@ impl Checker<'_> {
                 let y = self.expr(b)?;
                 if !lvalue(a) {
                     return Err(self.err("assignment target is not an lvalue"));
+                }
+                if matches!(x, Type::Array(_, _)) {
+                    return Err(self.err("arrays cannot be assigned"));
                 }
                 if !compatible(&x, &y) {
                     return Err(self.err(format!("cannot assign {:?} to {:?}", y, x)));
@@ -461,7 +476,10 @@ mod tests {
     }
     #[test]
     fn accepts_numeric_conversion() {
-        let p = vec![fun(Type::F64, vec![StmtKind::Return(Some(ExprKind::IntLit(4)))])];
+        let p = vec![fun(
+            Type::F64,
+            vec![StmtKind::Return(Some(ExprKind::IntLit(4)))],
+        )];
         assert!(validate(&p).is_ok());
     }
     #[test]
@@ -482,5 +500,22 @@ mod tests {
             ],
         )];
         assert!(validate(&p).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_unevaluated_expressions_and_non_lvalue_targets() {
+        for src in [
+            "U0 Main() { I64 x = sizeof(1.5 + \"bad\"); }",
+            "U0 Main() { I64 *p = &1; }",
+            "U0 Main() { 1++; }",
+            "U0 Main() { I64 a[2]; I64 b[2]; a = b; }",
+        ] {
+            let source = crate::preprocess::preprocess(src).unwrap();
+            let tokens = crate::lexer::Lexer::new(&source).tokenize().unwrap();
+            let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+            let program = crate::optimize::fold_constants_program(program);
+            let err = validate(&program);
+            assert!(err.is_err(), "unexpectedly accepted: {src}");
+        }
     }
 }

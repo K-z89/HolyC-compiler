@@ -1,4 +1,4 @@
-//! holycc as a library: lexer, parser, semantic checks, optimizer and C99 backend.
+//! holycc as a library: lexer, parser, semantic checks, optimizer and GNU C backend.
 //! The `holycc` binary is a thin CLI over these modules.
 pub mod ast;
 pub mod cfg;
@@ -14,7 +14,7 @@ pub mod ssa;
 pub mod ssa_opt;
 pub mod typecheck;
 
-/// Compile one self-contained HolyC source (no `#include`/imports) to C99.
+/// Compile one self-contained HolyC source (no `#include`/imports) to GNU-compatible C.
 pub fn compile_to_c(source: &str) -> anyhow::Result<String> {
     let source = preprocess::preprocess(source)?;
     let tokens = lexer::Lexer::new(&source).tokenize()?;
@@ -24,7 +24,7 @@ pub fn compile_to_c(source: &str) -> anyhow::Result<String> {
     Ok(codegen::generate(&program))
 }
 
-/// Compile a HolyC file (with `import` support) to C99.
+/// Compile a HolyC file (with `import` support) to GNU-compatible C.
 pub fn compile_file_to_c(
     input: &std::path::Path,
     include_dirs: &[std::path::PathBuf],

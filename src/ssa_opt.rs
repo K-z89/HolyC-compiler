@@ -54,13 +54,13 @@ fn optimize_function(f: &mut FnDecl, report: &mut SsaPassReport) {
     if f.body.is_empty() {
         return;
     }
-    let vars = eligible_variables(f);
+    let (vars, reserved) = eligible_variables(f);
     if vars.is_empty() {
         return;
     }
     let mut counter = 0usize;
     let body = std::mem::take(&mut f.body);
-    f.body = optimize_stmts(body, &vars, &mut counter, report);
+    f.body = optimize_stmts(body, &vars, &reserved, &mut counter, report);
 }
 
 #[derive(Default)]
@@ -68,28 +68,33 @@ struct ScanInfo {
     decl_counts: HashMap<String, usize>,
     i64_scalars: HashSet<String>,
     address_taken: HashSet<String>,
+    identifiers: HashSet<String>,
 }
 
 impl ScanInfo {
     fn declare(&mut self, name: &str, is_i64_scalar: bool) {
         *self.decl_counts.entry(name.to_string()).or_insert(0) += 1;
+        self.identifiers.insert(name.to_string());
         if is_i64_scalar {
             self.i64_scalars.insert(name.to_string());
         }
     }
 }
 
-fn eligible_variables(f: &FnDecl) -> HashSet<String> {
+fn eligible_variables(f: &FnDecl) -> (HashSet<String>, HashSet<String>) {
     let mut info = ScanInfo::default();
+    info.identifiers.insert(f.name.clone());
     for p in &f.params {
         info.declare(&p.name, p.ty == Type::I64);
     }
     scan_stmts(&f.body, &mut info);
-    info.i64_scalars
+    let variables = info
+        .i64_scalars
         .iter()
         .filter(|n| info.decl_counts.get(*n) == Some(&1) && !info.address_taken.contains(*n))
         .cloned()
-        .collect()
+        .collect();
+    (variables, info.identifiers)
 }
 
 fn scan_stmts(stmts: &[Stmt], info: &mut ScanInfo) {
@@ -183,7 +188,8 @@ fn scan_expr(e: &Expr, info: &mut ScanInfo) {
             scan_expr(b, info);
             scan_expr(c, info);
         }
-        ExprKind::Call(_, args) => {
+        ExprKind::Call(name, args) => {
+            info.identifiers.insert(name.clone());
             for a in args {
                 scan_expr(a, info);
             }
@@ -193,8 +199,10 @@ fn scan_expr(e: &Expr, info: &mut ScanInfo) {
         | ExprKind::StrLit(_)
         | ExprKind::CharLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Ident(_)
         | ExprKind::SizeOf(_) => {}
+        ExprKind::Ident(name) => {
+            info.identifiers.insert(name.clone());
+        }
     }
 }
 
@@ -244,7 +252,9 @@ fn expr_ok(e: &Expr, vars: &HashSet<String>) -> bool {
 fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
     match e {
         ExprKind::Assign(lhs, rhs) => {
-            let ExprKind::Ident(n) = &**lhs else { return None };
+            let ExprKind::Ident(n) = &**lhs else {
+                return None;
+            };
             if vars.contains(n) && expr_ok(rhs, vars) {
                 Some((n.clone(), (**rhs).clone()))
             } else {
@@ -252,7 +262,9 @@ fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
             }
         }
         ExprKind::CompoundAssign(op, lhs, rhs) => {
-            let ExprKind::Ident(n) = &**lhs else { return None };
+            let ExprKind::Ident(n) = &**lhs else {
+                return None;
+            };
             if !vars.contains(n) || map_op(*op).is_none() || !expr_ok(rhs, vars) {
                 return None;
             }
@@ -262,7 +274,9 @@ fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
             ))
         }
         ExprKind::PostIncDec(x, is_inc) => {
-            let ExprKind::Ident(n) = &**x else { return None };
+            let ExprKind::Ident(n) = &**x else {
+                return None;
+            };
             if !vars.contains(n) {
                 return None;
             }
@@ -302,6 +316,7 @@ fn is_eligible_stmt(s: &Stmt, vars: &HashSet<String>) -> bool {
 fn optimize_stmts(
     stmts: Vec<Stmt>,
     vars: &HashSet<String>,
+    reserved: &HashSet<String>,
     counter: &mut usize,
     report: &mut SsaPassReport,
 ) -> Vec<Stmt> {
@@ -311,17 +326,18 @@ fn optimize_stmts(
         if is_eligible_stmt(&s, vars) {
             run.push(s);
         } else {
-            flush_run(&mut run, &mut out, vars, counter, report);
-            out.push(optimize_nested(s, vars, counter, report));
+            flush_run(&mut run, &mut out, vars, reserved, counter, report);
+            out.push(optimize_nested(s, vars, reserved, counter, report));
         }
     }
-    flush_run(&mut run, &mut out, vars, counter, report);
+    flush_run(&mut run, &mut out, vars, reserved, counter, report);
     out
 }
 
 fn optimize_nested(
     s: Stmt,
     vars: &HashSet<String>,
+    reserved: &HashSet<String>,
     counter: &mut usize,
     report: &mut SsaPassReport,
 ) -> Stmt {
@@ -331,8 +347,9 @@ fn optimize_nested(
             then_branch,
             else_branch,
         } => {
-            let then_branch = optimize_stmts(then_branch, vars, counter, report);
-            let else_branch = else_branch.map(|b| optimize_stmts(b, vars, counter, report));
+            let then_branch = optimize_stmts(then_branch, vars, reserved, counter, report);
+            let else_branch =
+                else_branch.map(|b| optimize_stmts(b, vars, reserved, counter, report));
             StmtKind::If {
                 cond,
                 then_branch,
@@ -341,10 +358,10 @@ fn optimize_nested(
         }
         StmtKind::While { cond, body } => StmtKind::While {
             cond,
-            body: optimize_stmts(body, vars, counter, report),
+            body: optimize_stmts(body, vars, reserved, counter, report),
         },
         StmtKind::DoWhile { body, cond } => StmtKind::DoWhile {
-            body: optimize_stmts(body, vars, counter, report),
+            body: optimize_stmts(body, vars, reserved, counter, report),
             cond,
         },
         StmtKind::For {
@@ -356,13 +373,13 @@ fn optimize_nested(
             init,
             cond,
             step,
-            body: optimize_stmts(body, vars, counter, report),
+            body: optimize_stmts(body, vars, reserved, counter, report),
         },
-        StmtKind::Block(b) => StmtKind::Block(optimize_stmts(b, vars, counter, report)),
+        StmtKind::Block(b) => StmtKind::Block(optimize_stmts(b, vars, reserved, counter, report)),
         StmtKind::Switch { subject, cases } => {
             let cases: Vec<_> = cases
                 .into_iter()
-                .map(|(label, body)| (label, optimize_stmts(body, vars, counter, report)))
+                .map(|(label, body)| (label, optimize_stmts(body, vars, reserved, counter, report)))
                 .collect();
             StmtKind::Switch { subject, cases }
         }
@@ -374,6 +391,7 @@ fn flush_run(
     run: &mut Vec<Stmt>,
     out: &mut Vec<Stmt>,
     vars: &HashSet<String>,
+    reserved: &HashSet<String>,
     counter: &mut usize,
     report: &mut SsaPassReport,
 ) {
@@ -382,7 +400,7 @@ fn flush_run(
     }
     let stmts = std::mem::take(run);
     report.runs_considered += 1;
-    match rewrite_run(&stmts, vars, counter) {
+    match rewrite_run(&stmts, vars, reserved, counter) {
         Some((new_stmts, stats)) => {
             report.runs_rewritten += 1;
             add_stats(&mut report.stats, stats);
@@ -542,6 +560,7 @@ fn operand_expr(op: &Operand, exprs: &HashMap<ValueId, Expr>) -> Option<Expr> {
 fn rewrite_run(
     stmts: &[Stmt],
     vars: &HashSet<String>,
+    reserved: &HashSet<String>,
     counter: &mut usize,
 ) -> Option<(Vec<Stmt>, OptimizationStats)> {
     let mut low = Lowering::default();
@@ -623,8 +642,7 @@ fn rewrite_run(
             InstructionKind::Binary { op, lhs, rhs } => {
                 let l = operand_expr(lhs, &exprs)?;
                 let r = operand_expr(rhs, &exprs)?;
-                let name = format!("__ssa{}", local);
-                local += 1;
+                let name = fresh_temp(&mut local, reserved)?;
                 new_stmts.push(StmtKind::VarDecl {
                     ty: Type::I64,
                     name: name.clone(),
@@ -653,8 +671,7 @@ fn rewrite_run(
         if let ExprKind::Ident(n) = e {
             let self_noop = n == var && !*declared;
             if assigned.contains(n) && !self_noop && !protect.contains_key(n) {
-                protect.insert(n.clone(), format!("__ssa{}", local));
-                local += 1;
+                protect.insert(n.clone(), fresh_temp(&mut local, reserved)?);
             }
         }
     }
@@ -697,6 +714,16 @@ fn rewrite_run(
     }
     *counter = local;
     Some((new_stmts, stats))
+}
+
+fn fresh_temp(counter: &mut usize, reserved: &HashSet<String>) -> Option<String> {
+    loop {
+        let name = format!("holycc_ssa_tmp{}", *counter);
+        *counter = counter.checked_add(1)?;
+        if !reserved.contains(&name) {
+            return Some(name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -848,7 +875,9 @@ mod tests {
         let temps = g
             .body
             .iter()
-            .filter(|s| matches!(s, StmtKind::VarDecl { name, .. } if name.starts_with("__ssa")))
+            .filter(|s| {
+                matches!(s, StmtKind::VarDecl { name, .. } if name.starts_with("holycc_ssa_tmp"))
+            })
             .count();
         assert_eq!(temps, 1, "one multiplication should remain: {:?}", g.body);
         same_behaviour(&f, &[("x", 6), ("y", 7)]);
@@ -879,6 +908,40 @@ mod tests {
         assert_eq!(report.runs_rewritten, 1);
         assert_eq!(g.body.len(), 1);
         same_behaviour(&f, &[]);
+    }
+
+    #[test]
+    fn generated_temporary_names_do_not_shadow_source_identifiers() {
+        let f = func(
+            &["x", "y"],
+            vec![
+                decl("a", Some(bin(BinOp::Mul, id("x"), id("y")))),
+                decl("b", Some(bin(BinOp::Mul, id("x"), id("y")))),
+                decl("holycc_ssa_tmp0", Some(bin(BinOp::Add, id("x"), lit(1)))),
+            ],
+        );
+        let (g, report) = optimized(&f);
+        assert_eq!(report.runs_rewritten, 1);
+        assert!(g
+            .body
+            .iter()
+            .any(|s| matches!(s, StmtKind::VarDecl { name, .. } if name == "holycc_ssa_tmp0")));
+        let generated: Vec<_> = g
+            .body
+            .iter()
+            .filter_map(|s| match s {
+                StmtKind::VarDecl { name, .. } if name.starts_with("holycc_ssa_tmp") => Some(name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            generated
+                .iter()
+                .filter(|name| **name == "holycc_ssa_tmp0")
+                .count(),
+            1
+        );
+        same_behaviour(&f, &[("x", -5), ("y", 7)]);
     }
 
     #[test]
@@ -927,13 +990,13 @@ mod tests {
             &["x"],
             vec![decl("p", Some(ExprKind::AddrOf(Box::new(id("x")))))],
         );
-        assert!(!eligible_variables(&f).contains("x"));
+        assert!(!eligible_variables(&f).0.contains("x"));
     }
 
     #[test]
     fn duplicate_names_are_excluded() {
         let f = func(&["x"], vec![StmtKind::Block(vec![decl("x", Some(lit(1)))])]);
-        assert!(!eligible_variables(&f).contains("x"));
+        assert!(!eligible_variables(&f).0.contains("x"));
     }
 
     struct Lcg(u64);
