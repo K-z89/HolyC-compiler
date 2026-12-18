@@ -220,14 +220,6 @@ fn needs_more_lines(
             }
             continue;
         }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            in_block = true;
-            i += 2;
-            continue;
-        }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            return false;
-        }
         if chars[i] == '"' || chars[i] == '\'' {
             let q = chars[i];
             i += 1;
@@ -243,6 +235,14 @@ fn needs_more_lines(
                 i += 1;
             }
             continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            in_block = true;
+            i += 2;
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            return false;
         }
         if is_ident_start(chars[i]) {
             let start = i;
@@ -466,16 +466,6 @@ fn expand_function_macros(
             }
             continue;
         }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            out.extend(&chars[i..]);
-            break;
-        }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            out.push_str("/*");
-            i += 2;
-            *in_block = true;
-            continue;
-        }
         if chars[i] == '"' || chars[i] == '\'' {
             let q = chars[i];
             out.push(q);
@@ -493,6 +483,16 @@ fn expand_function_macros(
                     break;
                 }
             }
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push_str("/*");
+            i += 2;
+            *in_block = true;
             continue;
         }
         if is_ident_start(chars[i]) {
@@ -619,24 +619,6 @@ fn replace_identifier(source: &str, name: &str, value: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            out.extend(&chars[i..]);
-            break;
-        }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            out.push_str("/*");
-            i += 2;
-            while i < chars.len() {
-                out.push(chars[i]);
-                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                    out.push('/');
-                    i += 2;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
         if chars[i] == '"' || chars[i] == '\'' {
             let quote = chars[i];
             out.push(quote);
@@ -653,6 +635,24 @@ fn replace_identifier(source: &str, name: &str, value: &str) -> String {
                 if c == quote {
                     break;
                 }
+            }
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push_str("/*");
+            i += 2;
+            while i < chars.len() {
+                out.push(chars[i]);
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    out.push('/');
+                    i += 2;
+                    break;
+                }
+                i += 1;
             }
             continue;
         }
@@ -686,21 +686,32 @@ fn update_block_state(line: &str, in_block: &mut bool) {
                 i += 2;
                 continue;
             }
-        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            *in_block = true;
-            i += 2;
+            i += 1;
             continue;
-        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            return;
-        } else if chars[i] == '"' || chars[i] == '\'' {
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
             let quote = chars[i];
             i += 1;
-            while i < chars.len() && chars[i] != quote {
-                if chars[i] == '\\' {
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == quote {
                     i += 1;
+                    break;
                 }
                 i += 1;
             }
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block = true;
+            i += 2;
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            return;
         }
         i += 1;
     }
@@ -723,16 +734,6 @@ fn substitute_line(line: &str, macros: &HashMap<String, String>, in_block: &mut 
             i += 1;
             continue;
         }
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
-            *in_block = true;
-            out.push_str("/*");
-            i += 2;
-            continue;
-        }
-        if c == '/' && chars.get(i + 1) == Some(&'/') {
-            out.extend(&chars[i..]);
-            break;
-        }
         if c == '"' || c == '\'' {
             out.push(c);
             i += 1;
@@ -750,6 +751,16 @@ fn substitute_line(line: &str, macros: &HashMap<String, String>, in_block: &mut 
                 i += 1;
             }
             continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block = true;
+            out.push_str("/*");
+            i += 2;
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
         }
         if is_ident_start(c) {
             let start = i;
@@ -771,7 +782,7 @@ fn substitute_line(line: &str, macros: &HashMap<String, String>, in_block: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::{preprocess, source_line_count};
+    use super::{preprocess, replace_identifier, source_line_count};
 
     #[test]
     fn defines_are_substituted_outside_strings_and_comments() {
@@ -901,6 +912,65 @@ mod tests {
         let out = preprocess(src).unwrap();
         assert!(out.contains("/* F(9)\nF(8) */"), "{out}");
         assert!(out.contains("I64 x = 7;"), "{out}");
+    }
+
+    #[test]
+    fn literals_and_comments_are_scanned_before_macro_identifiers() {
+        let src = concat!(
+            "#define VALUE 123\n",
+            "#define WRAP(x) x\n",
+            "#define SUM(a,b) ((a)+(b))\n",
+            r#"U8 *url = "https://example.com/VALUE"; U8 *comment = "/* VALUE */"; U8 *slashes = "left // VALUE"; I64 inline = VALUE + SUM(1, VALUE);"#,
+            "\n",
+            r#"U8 *escaped = "quote: \"VALUE\" slash: \\ VALUE";"#,
+            "\n",
+            r#"I32 quote = '\''; I32 slash = '/';"#,
+            "\n",
+            "I64 result = VALUE + SUM(1, VALUE);\n",
+            "I64 wrapped = WRAP(VALUE);\n",
+            "I64 line = VALUE; // VALUE SUM(1,2)\n",
+            "I64 block = VALUE; /* VALUE\n",
+            "SUM(1, 2) */\n",
+            "I64 after = VALUE;\n",
+        );
+        let out = preprocess(src).unwrap();
+
+        assert!(
+            out.contains(r#"U8 *url = "https://example.com/VALUE";"#),
+            "{out}"
+        );
+        assert!(out.contains(r#"U8 *comment = "/* VALUE */";"#), "{out}");
+        assert!(out.contains(r#"U8 *slashes = "left // VALUE";"#), "{out}");
+        assert!(out.contains("I64 inline = 123 + ((1)+(123));"), "{out}");
+        assert!(
+            out.contains(r#"U8 *escaped = "quote: \"VALUE\" slash: \\ VALUE";"#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"I32 quote = '\''; I32 slash = '/';"#),
+            "{out}"
+        );
+        assert!(out.contains("I64 result = 123 + ((1)+(123));"), "{out}");
+        assert!(out.contains("I64 wrapped = 123;"), "{out}");
+        assert!(out.contains("I64 line = 123; // VALUE SUM(1,2)"), "{out}");
+        assert!(
+            out.contains("I64 block = 123; /* VALUE\nSUM(1, 2) */"),
+            "{out}"
+        );
+        assert!(out.contains("I64 after = 123;"), "{out}");
+    }
+
+    #[test]
+    fn parameter_replacement_skips_literals_and_preserves_comments() {
+        let source = r#"VALUE "VALUE // VALUE /* VALUE */" '\'' '/' // VALUE"#;
+        assert_eq!(
+            replace_identifier(source, "VALUE", "123"),
+            r#"123 "VALUE // VALUE /* VALUE */" '\'' '/' // VALUE"#
+        );
+        assert_eq!(
+            replace_identifier("VALUE /* VALUE */ VALUE", "VALUE", "123"),
+            "123 /* VALUE */ 123"
+        );
     }
 
     #[test]
