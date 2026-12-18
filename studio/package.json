@@ -1,0 +1,8 @@
+{
+  "name": "holycc-studio-report-view",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Dependency-free TypeScript report view-model for HolyCC",
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "devDependencies": { "typescript": "^5.6.0" }
+}
