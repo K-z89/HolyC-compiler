@@ -46,6 +46,10 @@ fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+fn line_number_at(chars: &[char], offset: usize, first_line: usize) -> usize {
+    first_line + chars[..offset].iter().filter(|&&c| c == '\n').count()
+}
+
 /// Applies the preprocessor to `source` and returns the transformed text.
 pub fn preprocess(source: &str) -> Result<String> {
     let mut macros: HashMap<String, String> = HashMap::new();
@@ -183,6 +187,7 @@ pub fn preprocess(source: &str) -> Result<String> {
             &function_macros,
             0,
             &mut function_in_block_comment,
+            line_no,
         )?;
         out.push_str(&expanded);
         // Emit one newline per source line consumed (to keep line numbers).
@@ -447,6 +452,7 @@ fn expand_function_macros(
     macros: &HashMap<String, (Vec<String>, bool, String)>,
     depth: usize,
     in_block: &mut bool,
+    line_no: usize,
 ) -> Result<String> {
     if depth > 32 {
         bail!("macro expansion exceeded 32 nested expansions");
@@ -467,22 +473,7 @@ fn expand_function_macros(
             continue;
         }
         if chars[i] == '"' || chars[i] == '\'' {
-            let q = chars[i];
-            out.push(q);
-            i += 1;
-            while i < chars.len() {
-                let c = chars[i];
-                out.push(c);
-                i += 1;
-                if c == '\\' && i < chars.len() {
-                    out.push(chars[i]);
-                    i += 1;
-                    continue;
-                }
-                if c == q {
-                    break;
-                }
-            }
+            copy_quoted(&chars, &mut i, &mut out);
             continue;
         }
         if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
@@ -508,7 +499,8 @@ fn expand_function_macros(
                     open += 1;
                 }
                 if chars.get(open) == Some(&'(') {
-                    let (mut args, after) = parse_macro_args(&chars, open)?;
+                    let call_line = line_number_at(&chars, open, line_no);
+                    let (mut args, after) = parse_macro_args(&chars, open, call_line)?;
                     if args.is_empty() && !params.is_empty() {
                         args.push(String::new());
                     }
@@ -542,6 +534,7 @@ fn expand_function_macros(
                         macros,
                         depth + 1,
                         in_block,
+                        line_no,
                     )?);
                     i = after;
                     continue;
@@ -556,18 +549,18 @@ fn expand_function_macros(
     Ok(out)
 }
 
-fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)> {
+fn parse_macro_args(chars: &[char], open: usize, line_no: usize) -> Result<(Vec<String>, usize)> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut depth = 0usize;
-    let mut quote = None;
+    let mut quote: Option<(char, usize)> = None;
     let mut i = open + 1;
     if chars.get(i) == Some(&')') {
         return Ok((Vec::new(), i + 1));
     }
     while i < chars.len() {
         let c = chars[i];
-        if let Some(q) = quote {
+        if let Some((q, _)) = quote {
             current.push(c);
             if c == '\\' && i + 1 < chars.len() {
                 i += 1;
@@ -576,12 +569,17 @@ fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)>
                 quote = None;
             }
         } else if c == '"' || c == '\'' {
-            quote = Some(c);
+            let quote_line = line_number_at(chars, i, line_no);
+            quote = Some((c, quote_line));
             current.push(c);
         } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            let comment_line = line_number_at(chars, i, line_no);
             i += 2;
             while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
                 i += 1;
+            }
+            if i + 1 == chars.len() {
+                bail!("line {comment_line}: unterminated block comment in macro arguments");
             }
             i += 2;
             current.push(' ');
@@ -611,7 +609,28 @@ fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)>
         }
         i += 1;
     }
-    bail!("unterminated function-like macro invocation")
+    if let Some((quote, quote_line)) = quote {
+        let kind = if quote == '"' { "string" } else { "character" };
+        bail!("line {quote_line}: unterminated {kind} literal in macro arguments");
+    }
+    bail!("line {line_no}: unterminated function-like macro invocation")
+}
+
+fn copy_quoted(chars: &[char], i: &mut usize, out: &mut String) {
+    let quote = chars[*i];
+    out.push(quote);
+    *i += 1;
+    while *i < chars.len() {
+        let c = chars[*i];
+        out.push(c);
+        *i += 1;
+        if c == '\\' && *i < chars.len() {
+            out.push(chars[*i]);
+            *i += 1;
+        } else if c == quote {
+            break;
+        }
+    }
 }
 
 fn replace_identifier(source: &str, name: &str, value: &str) -> String {
@@ -620,22 +639,7 @@ fn replace_identifier(source: &str, name: &str, value: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '"' || chars[i] == '\'' {
-            let quote = chars[i];
-            out.push(quote);
-            i += 1;
-            while i < chars.len() {
-                let c = chars[i];
-                out.push(c);
-                i += 1;
-                if c == '\\' && i < chars.len() {
-                    out.push(chars[i]);
-                    i += 1;
-                    continue;
-                }
-                if c == quote {
-                    break;
-                }
-            }
+            copy_quoted(&chars, &mut i, &mut out);
             continue;
         }
         if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
@@ -961,11 +965,54 @@ mod tests {
     }
 
     #[test]
+    fn function_macro_arguments_ignore_delimiters_in_comments_and_literals() {
+        let src = concat!(
+            "#define ID(x) x\n",
+            "#define PAIR(a,b) ((a)+(b))\n",
+            "I64 nested = PAIR((1+(2)), 3);\n",
+            "I64 commented = ID(1 /* , ) ( */ + 2);\n",
+            r#"U8 *literal = ID("close ), // /* VALUE */ and quote: \"");"#,
+            "\n",
+            r#"I32 escaped_char = ID('\'');"#,
+            "\n",
+        );
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("I64 nested = (((1+(2)))+(3));"), "{out}");
+        assert!(out.contains("I64 commented = 1   + 2;"), "{out}");
+        assert!(
+            out.contains(r#"U8 *literal = "close ), // /* VALUE */ and quote: \"";"#),
+            "{out}"
+        );
+        assert!(out.contains(r#"I32 escaped_char = '\'';"#), "{out}");
+    }
+
+    #[test]
+    fn macro_argument_lexical_errors_report_their_source_line() {
+        for (source, expected) in [
+            (
+                "#define ID(x) x\nI64 x = ID(1 /* open\n",
+                "line 2: unterminated block comment in macro arguments",
+            ),
+            (
+                "#define ID(x) x\nU8 *s = ID(\"open\n",
+                "line 2: unterminated string literal in macro arguments",
+            ),
+            (
+                "#define ID(x) x\nI64 c = ID('\\\n",
+                "line 2: unterminated character literal in macro arguments",
+            ),
+        ] {
+            let error = preprocess(source).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn parameter_replacement_skips_literals_and_preserves_comments() {
-        let source = r#"VALUE "VALUE // VALUE /* VALUE */" '\'' '/' // VALUE"#;
+        let source = r#"VALUE "https://example.com/VALUE // VALUE /* VALUE */" "C:\\//folder" "quote: \"VALUE\"" '\'' '/' // VALUE"#;
         assert_eq!(
             replace_identifier(source, "VALUE", "123"),
-            r#"123 "VALUE // VALUE /* VALUE */" '\'' '/' // VALUE"#
+            r#"123 "https://example.com/VALUE // VALUE /* VALUE */" "C:\\//folder" "quote: \"VALUE\"" '\'' '/' // VALUE"#
         );
         assert_eq!(
             replace_identifier("VALUE /* VALUE */ VALUE", "VALUE", "123"),

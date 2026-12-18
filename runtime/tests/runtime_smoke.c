@@ -16,11 +16,27 @@ int main(void) {
     if (BitSet(0, 5) != 32 || BitClr(32, 5) != 0 || BitTest(32, 5) != 1) return 38;
     if (BitSet(7, 64) != 7 || BitClr(7, -1) != 7 ||
         BitTest(UINT64_MAX, 64) != 0 || BitTest(UINT64_MAX, -1) != 0) return 39;
-    if (RandRange(7, 7) != 7 || RandRange(10, -10) < -10 || RandRange(10, -10) > 10) return 41;
-    if (RandRange(INT64_MIN, 0) < INT64_MIN || RandRange(INT64_MIN, 0) > 0) return 42;
+    const I64 ranges[][2] = {{0, 10}, {-10, 10}, {-100, -1}, {100, 200}, {10, -10}};
+    for (size_t range = 0; range < sizeof(ranges) / sizeof(ranges[0]); ++range) {
+        I64 lo = ranges[range][0] < ranges[range][1] ? ranges[range][0] : ranges[range][1];
+        I64 hi = ranges[range][0] < ranges[range][1] ? ranges[range][1] : ranges[range][0];
+        for (int repeat = 0; repeat < 1000; ++repeat) {
+            I64 value = RandRange(ranges[range][0], ranges[range][1]);
+            if (value < lo || value > hi) return 41;
+        }
+    }
+    if (RandRange(7, 7) != 7) return 42;
+    for (int repeat = 0; repeat < 1000; ++repeat) {
+        I64 full = RandRange(INT64_MIN, INT64_MAX);
+        I64 near_min = RandRange(INT64_MIN, INT64_MIN + 1);
+        I64 near_max = RandRange(INT64_MAX - 1, INT64_MAX);
+        if (near_min < INT64_MIN || near_min > INT64_MIN + 1 ||
+            near_max < INT64_MAX - 1 || near_max > INT64_MAX) return 43;
+        (void)full;
+    }
     for (int i = 0; i < 100; ++i) {
         I64 random = RandRange(0, INT64_C(4294967295));
-        if (random < 0 || random > INT64_C(4294967295)) return 43;
+        if (random < 0 || random > INT64_C(4294967295)) return 44;
     }
     if (holycc_ipow(2, 10) != 1024) return 4;
     I64 sign_value = 0;
@@ -47,6 +63,7 @@ int main(void) {
     if (MAllocArray(SIZE_MAX, 2) != NULL) return 18;
     if (!MemEq("abc", "abc", 3) || MemEq("abc", "abd", 3)) return 19;
     if (!IsAlpha('A') || !IsDigit('7') || !IsSpace(' ')) return 20;
+    if (ToUpper((signed char)0xFF) != 0xFF || ToLower((signed char)0xFF) != 0xFF) return 48;
     char bounded[5];
     StrNCpy(bounded, "abcdef", sizeof(bounded));
     if (StrCmp(bounded, "abcd") != 0) return 8;

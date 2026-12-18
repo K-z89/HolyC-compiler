@@ -99,15 +99,20 @@ static inline U64 holycc_random_u64(void) {
     }
     return value;
 }
+static inline I64 holycc_i64_from_u64_bits(U64 value) {
+    if (value <= (U64)INT64_MAX) return (I64)value;
+    return INT64_MIN + (I64)(value - (UINT64_C(1) << 63));
+}
 static inline I64 HC_RandRange(I64 lo, I64 hi) {
+    /* Bounds are inclusive. Reversed bounds are normalized by swapping them. */
     if (hi < lo) { I64 t = lo; lo = hi; hi = t; }
     U64 span = (U64)hi - (U64)lo + 1;
-    if (span == 0) return (I64)holycc_random_u64();
-    /* Unbiased rejection sampling: discard values >= largest multiple of span. */
-    U64 limit = UINT64_MAX - (UINT64_MAX % span);
+    if (span == 0) return holycc_i64_from_u64_bits(holycc_random_u64());
+    /* Reject the incomplete low tail so the modulo result is unbiased. */
+    U64 threshold = (U64)(0 - span) % span;
     U64 r;
-    do { r = holycc_random_u64(); } while (r >= limit);
-    return (I64)((U64)lo + (r % span));
+    do { r = holycc_random_u64(); } while (r < threshold);
+    return holycc_i64_from_u64_bits((U64)lo + (r % span));
 }
 #define RandRange(lo, hi) HC_RandRange((I64)(lo), (I64)(hi))
 #define RandSeed(s)      srand((unsigned int)(s))
@@ -178,8 +183,8 @@ static inline I64 Bsr(I64 v) { return v ? 63 - (I64)__builtin_clzll((unsigned lo
     (holycc_sign_x_ > 0) - (holycc_sign_x_ < 0); })
 #define ToI64(x)         ((I64)(x))
 #define ToF64(x)         ((F64)(x))
-#define ToUpper(c)       toupper((int)(c))
-#define ToLower(c)       tolower((int)(c))
+#define ToUpper(c)       toupper((unsigned char)(c))
+#define ToLower(c)       tolower((unsigned char)(c))
 #define StrICmp(a, b)    ((I64)strcasecmp((const char*)(a), (const char*)(b)))
 #define StrNew(s)        holycc_strdup((const char*)(s))
 #define IsAlpha(c)       isalpha((unsigned char)(c))

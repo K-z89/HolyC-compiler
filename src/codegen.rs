@@ -387,6 +387,7 @@ fn emit_expr(e: &Expr) -> String {
             '\0' => "'\\0'".to_string(),
             '\'' => "'\\''".to_string(),
             '\\' => "'\\\\'".to_string(),
+            other if !other.is_ascii() => (*other as u32).to_string(),
             other => format!("'{}'", other),
         },
         ExprKind::BoolLit(b) => {
@@ -749,6 +750,11 @@ mod tests {
         }];
         let c = generate(&program);
         assert!(c.contains("F64 x = 4.0;"), "{c}");
+    }
+
+    #[test]
+    fn unicode_character_literals_emit_portable_code_points() {
+        assert_eq!(super::emit_expr(&ExprKind::CharLit('é')), "233");
     }
 
     #[test]
