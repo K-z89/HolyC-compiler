@@ -161,6 +161,13 @@ impl<'a> Lexer<'a> {
             let line = self.line;
             let c = self.peek();
             if c == 0 {
+                // Distinguish a real end-of-input from a NUL byte embedded in
+                // the source text. The former is a normal EOF token; the latter
+                // means the input is corrupt and we must not silently ignore
+                // everything after it.
+                if self.pos < self.src.len() {
+                    anyhow::bail!("line {line}: unexpected NUL byte in source");
+                }
                 out.push((Tok::Eof, line));
                 break;
             }
@@ -240,9 +247,13 @@ impl<'a> Lexer<'a> {
         let raw = std::str::from_utf8(&self.src[start..self.pos])?;
         let normalized: String = raw.chars().filter(|c| *c != '_').collect();
         if is_float {
-            Ok(Tok::Float(normalized.parse()?))
+            Ok(Tok::Float(normalized.parse().map_err(|_| {
+                anyhow::anyhow!("line {}: float literal is out of range", self.line)
+            })?))
         } else {
-            Ok(Tok::Int(normalized.parse()?))
+            Ok(Tok::Int(normalized.parse().map_err(|_| {
+                anyhow::anyhow!("line {}: integer literal is out of range", self.line)
+            })?))
         }
     }
 
@@ -477,7 +488,12 @@ impl<'a> Lexer<'a> {
             (b'^', _) => Tok::Caret,
             (b'~', _) => Tok::Tilde,
             (b'?', _) => Tok::Question,
-            _ => anyhow::bail!("unexpected character '{}' on line {}", c as char, self.line),
+            _ => anyhow::bail!(
+                "unexpected character '{}' (0x{:02x}) on line {}",
+                c as char,
+                c,
+                self.line
+            ),
         })
     }
 }
