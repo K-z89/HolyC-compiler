@@ -244,7 +244,9 @@ fn expr_ok(e: &Expr, vars: &HashSet<String>) -> bool {
 fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
     match e {
         ExprKind::Assign(lhs, rhs) => {
-            let ExprKind::Ident(n) = &**lhs else { return None };
+            let ExprKind::Ident(n) = &**lhs else {
+                return None;
+            };
             if vars.contains(n) && expr_ok(rhs, vars) {
                 Some((n.clone(), (**rhs).clone()))
             } else {
@@ -252,7 +254,9 @@ fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
             }
         }
         ExprKind::CompoundAssign(op, lhs, rhs) => {
-            let ExprKind::Ident(n) = &**lhs else { return None };
+            let ExprKind::Ident(n) = &**lhs else {
+                return None;
+            };
             if !vars.contains(n) || map_op(*op).is_none() || !expr_ok(rhs, vars) {
                 return None;
             }
@@ -262,7 +266,9 @@ fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
             ))
         }
         ExprKind::PostIncDec(x, is_inc) => {
-            let ExprKind::Ident(n) = &**x else { return None };
+            let ExprKind::Ident(n) = &**x else {
+                return None;
+            };
             if !vars.contains(n) {
                 return None;
             }

@@ -461,7 +461,10 @@ mod tests {
     }
     #[test]
     fn accepts_numeric_conversion() {
-        let p = vec![fun(Type::F64, vec![StmtKind::Return(Some(ExprKind::IntLit(4)))])];
+        let p = vec![fun(
+            Type::F64,
+            vec![StmtKind::Return(Some(ExprKind::IntLit(4)))],
+        )];
         assert!(validate(&p).is_ok());
     }
     #[test]

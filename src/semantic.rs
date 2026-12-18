@@ -189,7 +189,7 @@ fn runtime_names() -> HashSet<String> {
             }
         } else if line.starts_with("static inline") {
             if let Some(open) = line.find('(') {
-                let head = &line[..open];
+                let head = line[..open].trim_end();
                 let name: String = head
                     .chars()
                     .rev()
@@ -251,7 +251,11 @@ fn check_expr_idents(
         }
         ExprKind::Call(name, args) => {
             if !is_declared(name, scopes, known) {
-                bail!("function '{}': call to undeclared function '{}'", function, name);
+                bail!(
+                    "function '{}': call to undeclared function '{}'",
+                    function,
+                    name
+                );
             }
             for a in args {
                 rec(a)?;
@@ -553,7 +557,9 @@ mod tests {
     }
     #[test]
     fn rejects_undeclared_identifier() {
-        let p = vec![function(vec![StmtKind::Return(Some(ExprKind::Ident("y".into())))])];
+        let p = vec![function(vec![StmtKind::Return(Some(ExprKind::Ident(
+            "y".into(),
+        )))])];
         let err = validate(&p).unwrap_err().to_string();
         assert!(err.contains("undeclared identifier 'y'"), "{err}");
     }

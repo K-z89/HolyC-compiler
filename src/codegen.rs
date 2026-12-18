@@ -37,9 +37,9 @@ fn collect_decl_names(stmts: &[Stmt], names: &mut std::collections::BTreeSet<Str
                     collect_decl_names(b, names);
                 }
             }
-            StmtKind::While { body, .. } | StmtKind::DoWhile { body, .. } | StmtKind::Block(body) => {
-                collect_decl_names(body, names)
-            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::Block(body) => collect_decl_names(body, names),
             StmtKind::For { init, body, .. } => {
                 if let Some(i) = init {
                     collect_decl_names(std::slice::from_ref(i.as_ref()), names);
@@ -409,7 +409,9 @@ fn emit_expr(e: &Expr) -> String {
             format!("({}{})", emit_expr(e), if *is_inc { "++" } else { "--" })
         }
         ExprKind::Binary(BinOp::Pow, l, r) => format!("HC_POW({}, {})", emit_expr(l), emit_expr(r)),
-        ExprKind::Binary(op, l, r) => format!("({} {} {})", emit_expr(l), binop_sym(*op), emit_expr(r)),
+        ExprKind::Binary(op, l, r) => {
+            format!("({} {} {})", emit_expr(l), binop_sym(*op), emit_expr(r))
+        }
         ExprKind::Assign(l, r) => format!("({} = {})", emit_expr(l), emit_expr(r)),
         ExprKind::CompoundAssign(op, l, r) => {
             format!("({} {}= {})", emit_expr(l), binop_sym(*op), emit_expr(r))
@@ -761,7 +763,10 @@ mod int_literal_tests {
             "(-9223372036854775807LL - 1)"
         );
         assert_eq!(emit_expr(&ExprKind::IntLit(-5)), "-5");
-        assert_eq!(emit_expr(&ExprKind::IntLit(i64::MAX)), "9223372036854775807");
+        assert_eq!(
+            emit_expr(&ExprKind::IntLit(i64::MAX)),
+            "9223372036854775807"
+        );
     }
 
     #[test]

@@ -432,7 +432,10 @@ impl Parser {
                     args.push(self.parse_assign()?);
                 }
                 self.expect(&Tok::Semi)?;
-                Ok(StmtKind::ExprStmt(ExprKind::Call("Print".to_string(), args)))
+                Ok(StmtKind::ExprStmt(ExprKind::Call(
+                    "Print".to_string(),
+                    args,
+                )))
             }
             _ => {
                 let s = self.parse_simple_stmt()?;

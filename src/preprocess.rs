@@ -50,7 +50,11 @@ pub fn preprocess(source: &str) -> Result<String> {
             };
             let cleaned;
             let rest = if matches!(directive, "define" | "undef" | "ifdef" | "ifndef") {
-                cleaned = strip_trailing_comment(rest);
+                cleaned = if directive == "define" {
+                    strip_line_comment(rest)
+                } else {
+                    strip_trailing_comment(rest)
+                };
                 cleaned.as_str()
             } else {
                 rest
@@ -308,6 +312,30 @@ fn strip_trailing_comment(s: &str) -> String {
         i += 1;
     }
     out.trim_end().to_string()
+}
+
+fn strip_line_comment(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            if c == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = Some(c);
+        } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            return s[..i].trim_end().to_string();
+        }
+        i += 1;
+    }
+    s.trim_end().to_string()
 }
 
 fn parse_macro_definition(rest: &str) -> Option<(String, Option<Vec<String>>, bool, String)> {
