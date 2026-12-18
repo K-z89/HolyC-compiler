@@ -40,8 +40,10 @@ pub fn preprocess(source: &str) -> Result<String> {
                 Some(p) => (&body[..p], body[p..].trim()),
                 None => (body, ""),
             };
+            let cleaned;
             let rest = if matches!(directive, "define" | "undef" | "ifdef" | "ifndef") {
-                strip_trailing_comment(rest)
+                cleaned = strip_trailing_comment(rest);
+                cleaned.as_str()
             } else {
                 rest
             };
@@ -140,22 +142,48 @@ pub fn preprocess(source: &str) -> Result<String> {
     Ok(out)
 }
 
-fn strip_trailing_comment(s: &str) -> &str {
+fn strip_trailing_comment(s: &str) -> String {
     let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
     let mut quote: Option<u8> = None;
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
         if let Some(q) = quote {
-            if c == b'\\' { i += 1; } else if c == q { quote = None; }
-        } else if c == b'"' || c == b'\'' {
-            quote = Some(c);
-        } else if c == b'/' && i + 1 < b.len() && (b[i + 1] == b'/' || b[i + 1] == b'*') {
-            return s[..i].trim_end();
+            out.push(c as char);
+            if c == b'\\' && i + 1 < b.len() {
+                i += 1;
+                out.push(b[i] as char);
+            } else if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
         }
+        if c == b'"' || c == b'\'' {
+            quote = Some(c);
+            out.push(c as char);
+            i += 1;
+            continue;
+        }
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            // Line comment: drop the rest of the line.
+            break;
+        }
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            // Block comment: skip it, replace with a space, keep scanning.
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i += 2; // skip "*/"
+            out.push(' ');
+            continue;
+        }
+        out.push(c as char);
         i += 1;
     }
-    s
+    out.trim_end().to_string()
 }
 
 fn parse_macro_definition(rest: &str) -> Option<(String, Option<Vec<String>>, bool, String)> {
