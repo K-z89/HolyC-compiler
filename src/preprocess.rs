@@ -40,6 +40,11 @@ pub fn preprocess(source: &str) -> Result<String> {
                 Some(p) => (&body[..p], body[p..].trim()),
                 None => (body, ""),
             };
+            let rest = if matches!(directive, "define" | "undef" | "ifdef" | "ifndef") {
+                strip_trailing_comment(rest)
+            } else {
+                rest
+            };
             match directive {
                 "define" => {
                     if active {
@@ -135,6 +140,24 @@ pub fn preprocess(source: &str) -> Result<String> {
     Ok(out)
 }
 
+fn strip_trailing_comment(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            if c == b'\\' { i += 1; } else if c == q { quote = None; }
+        } else if c == b'"' || c == b'\'' {
+            quote = Some(c);
+        } else if c == b'/' && i + 1 < b.len() && (b[i + 1] == b'/' || b[i + 1] == b'*') {
+            return s[..i].trim_end();
+        }
+        i += 1;
+    }
+    s
+}
+
 fn parse_macro_definition(rest: &str) -> Option<(String, Option<Vec<String>>, bool, String)> {
     let bytes = rest.as_bytes();
     let mut end = 0;
@@ -171,6 +194,12 @@ fn parse_macro_definition(rest: &str) -> Option<(String, Option<Vec<String>>, bo
             } else {
                 return None;
             }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for p in &params {
+        if !seen.insert(p.as_str()) {
+            return None;
         }
     }
     Some((
@@ -317,6 +346,14 @@ fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)>
         } else if c == '"' || c == '\'' {
             quote = Some(c);
             current.push(c);
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+            current.push(' ');
+            continue;
         } else if c == '(' {
             depth += 1;
             current.push(c);
