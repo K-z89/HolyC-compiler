@@ -1,0 +1,50 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Version sync
+        run: python3 scripts/sync_version.py --check
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Tests
+        run: cargo test --all-targets
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Release build
+        run: cargo build --release
+      - name: Benchmarks compile
+        run: cargo bench --no-run
+      - name: Frontend fuzz (extended, release)
+        run: cargo test --release --test frontend_fuzz --test ssa_fuzz
+      - name: Validate examples with the built compiler
+        run: python3 tools/validate.py --cc gcc --holycc target/release/holycc
+
+  polyglot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Test Go workbench
+        run: cd tools/workbench && go test ./...
+      - name: Build Go workbench
+        run: cd tools/workbench && go build ./cmd/holyccx
+      - name: Validate C runtime (GCC)
+        run: python3 tools/validate.py --cc gcc
+      - name: Validate C runtime (Clang)
+        run: python3 tools/validate.py --cc clang
+      - name: Python syntax
+        run: python3 -m py_compile tools/validate.py
+      - name: Go vet
+        run: cd tools/workbench && go vet ./...
