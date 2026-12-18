@@ -1,0 +1,21 @@
+[package]
+name = "holyc-compiler"
+version = "10.7.1"
+edition = "2021"
+
+[lib]
+name = "holyc_compiler"
+path = "src/lib.rs"
+
+[[bin]]
+name = "holycc"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+# Pinned to the 4.4 line so the crate builds on older stable toolchains (verified with Rust 1.75).
+clap = { version = "~4.4.18", features = ["derive"] }
+
+[[bench]]
+name = "pipeline"
+harness = false
