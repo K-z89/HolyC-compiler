@@ -12,12 +12,12 @@
 
 ### 🕊️ *𝓣𝓱𝓮 𝓗𝓸𝓵𝔂𝓒 𝓬𝓸𝓶𝓹𝓲𝓵𝓮𝓻 𝓯𝓸𝓻 𝓽𝓱𝓮 𝓶𝓸𝓭𝓮𝓻𝓷 𝔀𝓸𝓻𝓵𝓭* 🕊️
 
-**HolyC → C99 → native binary. Written in 🦀 Rust. Blessed by 🔥 SSA.**
+**HolyC → C with GNU extensions → native binary. Written in 🦀 Rust. Blessed by 🔥 SSA.**
 
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Version](https://img.shields.io/badge/version-10.7.1-blueviolet?style=for-the-badge)](CHANGELOG.md)
-[![Backend](https://img.shields.io/badge/backend-C99-00599C?style=for-the-badge&logo=c&logoColor=white)](#-how-it-works)
-[![Tests](https://img.shields.io/badge/tests-108%20passing-brightgreen?style=for-the-badge)](#-testing)
+[![Backend](https://img.shields.io/badge/backend-GNU_C-00599C?style=for-the-badge&logo=c&logoColor=white)](#-how-it-works)
+[![Tests](https://img.shields.io/badge/tests-119%20passing-brightgreen?style=for-the-badge)](#-testing)
 [![Tribute](https://img.shields.io/badge/in%20memory%20of-Terry%20A.%20Davis-gold?style=for-the-badge)](#-in-loving-memory-terry-a-davis)
 
 [🚀 Quick start](#-quick-start) ·
@@ -104,14 +104,14 @@ He passed away in August 2018. 🕊️
 
 ## 🔥 What is holycc?
 
-**holycc** is a compiler for a (large and growing) subset of the **HolyC** language. It parses `.HC` source, checks it, optimizes it, and emits **portable C99**, then calls your system C compiler (`cc`, `gcc` or `clang`) to produce a **native executable**.
+**holycc** is a compiler for a (large and growing) subset of the **HolyC** language. It parses `.HC` source, checks it, optimizes it, and emits C using GNU C extensions (including statement expressions and `typeof`), then calls a compatible system C compiler (`cc`, `gcc` or `clang`) to produce a **native executable**.
 
 | 🧭 | |
 |---|---|
 | 🎯 **Goal** | Run HolyC on Linux/Unix, today, with no VM |
 | 🦀 **Written in** | Rust (only dependencies: `anyhow`, `clap`) |
-| 🧩 **Backend** | Portable C99 → any C compiler |
-| 🧪 **Safety net** | 108 tests, differential fuzzing, golden-output examples |
+| 🧩 **Backend** | GNU C extensions → GCC or Clang |
+| 🧪 **Safety net** | 119 tests, differential fuzzing, golden-output examples |
 | 🚫 **Not** | A TempleOS emulator, ring-0 runtime or JIT (see [Limitations](#-limitations)) |
 
 ### 🏗️ How it works
@@ -133,7 +133,7 @@ He passed away in August 2018. 🕊️
                        └───────────────┬────────────────┘
                                        ▼
                          ┌──────────────────────────┐
-                         │ C99 generator  →  cc/gcc │ → 🎁 native binary
+                         │ C generator → cc/gcc/clang │ → 🎁 native binary
                          └──────────────────────────┘
 ```
 
@@ -331,7 +331,7 @@ holycc <input.HC> [options]
 | `--cache` | ⚡ Skip the C compiler when generated C and flags are unchanged |
 | `--cc <CC>` | C compiler to use (default `cc`) |
 | `--debug` | 🐞 Include debug symbols |
-| `--sanitize <LIST>` | 🧯 `address`, `undefined` |
+| `--sanitize <LIST>` | 🧯 `address`, `undefined`, `leak`, `thread` (comma-separated) |
 | `--link-lib <NAME>` | Link an extra library (repeatable) |
 | `--cc-arg <ARG>` | Forward an argument to the C compiler (repeatable) |
 | `-q, --quiet` | Hide the banner and stage timings |
@@ -350,10 +350,11 @@ let c_source = holyc_compiler::compile_file_to_c(path, &include_dirs)?;
 
 ## 🚧 Limitations
 
-holycc aims for **portable output**, not a TempleOS clone.
+holycc targets GCC/Clang-compatible C output, not a TempleOS clone.
 
 - ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, `goto`, multi-character constants (`'ABC'`), class inheritance, `switch` with `start`/`end`, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
 - 🏛️ TempleOS-specific facilities (graphics routines, ring-0 execution, compile-and-run-immediately JIT shell) are out of scope
+- 🔎 The runtime uses GNU C extensions and C11 features, so strict ISO C99 compilers are not supported
 - 🔎 Type checking is **conservative**: it covers only what the AST represents reliably; the C compiler remains the final judge
 - 🔁 The chained-comparison operator evaluates the middle operand twice. Avoid side effects there.
 
@@ -395,7 +396,7 @@ src/
   cfg.rs         🗺️ control-flow graph and dominance analyses
   ssa.rs         🧬 scalar SSA construction + optimization core
   ssa_opt.rs     🌉 bridge from the AST to the SSA optimizer
-  codegen.rs     🏭 AST → C99
+  codegen.rs     🏭 AST → GNU-compatible C
   runtime.rs     📚 embeds the runtime header
   lib.rs / main.rs   library entry points / CLI
 runtime/         C runtime header and smoke test
@@ -517,7 +518,7 @@ Every release, in detail: [CHANGELOG.md](CHANGELOG.md).
 
 ## 🔥 holycc چیست؟
 
-**holycc** کامپایلری برای بخش بزرگی از زبان **HolyC** است. کد `.HC` را می‌خواند، بررسی و بهینه می‌کند و **C99 قابل‌حمل** تولید می‌کند. بعد کامپایلر C سیستم شما (`cc`، `gcc` یا `clang`) را صدا می‌زند تا **فایل اجرایی بومی** بسازد.
+**holycc** کامپایلری برای بخش بزرگی از زبان **HolyC** است. کد `.HC` را می‌خواند، بررسی و بهینه می‌کند و کد C سازگار با افزونه‌های GNU تولید می‌کند. بعد کامپایلر C سیستم شما (`cc`، `gcc` یا `clang`) را صدا می‌زند تا **فایل اجرایی بومی** بسازد.
 
 - 🎯 **هدف:** اجرای HolyC روی لینوکس و یونیکس، همین امروز، بدون ماشین مجازی
 - 🦀 **زبان پیاده‌سازی:** Rust (فقط دو وابستگی: `anyhow` و `clap`)
@@ -530,7 +531,7 @@ Every release, in detail: [CHANGELOG.md](CHANGELOG.md).
 کد HolyC ← پیش‌پردازنده ← لکسر ← پارسر ← حل import
   ← اعتبارسنجی معنایی ← بررسی نوع ← بهینه‌ساز AST
   ← (اختیاری) بهینه‌ساز SSA  [--ssa-opt]
-  ← تولید C99 ← cc/gcc ← 🎁 فایل اجرایی
+  ← تولید C سازگار با GNU ← cc/gcc ← 🎁 فایل اجرایی
 ```
 
 ## 🚀 شروع سریع

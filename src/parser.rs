@@ -3,15 +3,36 @@
 use crate::ast::*;
 use crate::lexer::Tok;
 use anyhow::{bail, Result};
+use std::collections::HashSet;
 
 pub struct Parser {
     toks: Vec<(Tok, usize)>,
     pos: usize,
+    type_names: HashSet<String>,
 }
 
 impl Parser {
-    pub fn new(toks: Vec<(Tok, usize)>) -> Self {
-        Parser { toks, pos: 0 }
+    pub fn new(mut toks: Vec<(Tok, usize)>) -> Self {
+        if !matches!(toks.last(), Some((Tok::Eof, _))) {
+            let line = toks.last().map_or(1, |(_, line)| *line);
+            toks.push((Tok::Eof, line));
+        }
+        let type_names = toks
+            .windows(2)
+            .filter_map(|pair| {
+                if matches!(&pair[0].0, Tok::KwClass | Tok::KwUnion) {
+                    if let Tok::Ident(name) = &pair[1].0 {
+                        return Some(name.clone());
+                    }
+                }
+                None
+            })
+            .collect();
+        Parser {
+            toks,
+            pos: 0,
+            type_names,
+        }
     }
 
     fn peek(&self) -> &Tok {
@@ -61,10 +82,46 @@ impl Parser {
                 | Tok::TyI64
                 | Tok::TyF64
                 | Tok::TyBool
-        ) || (matches!(self.peek(), Tok::Ident(_))
-            && (matches!(self.peek_at(1), Tok::Ident(_))
-                || (matches!(self.peek_at(1), Tok::Star)
-                    && matches!(self.peek_at(2), Tok::Ident(_)))))
+        ) || if matches!(self.peek(), Tok::Ident(_)) {
+            let mut offset = 1;
+            while matches!(self.peek_at(offset), Tok::Star) {
+                offset += 1;
+            }
+            matches!(self.peek_at(offset), Tok::Ident(_))
+        } else {
+            false
+        }
+    }
+
+    fn is_sizeof_type(&self) -> bool {
+        if matches!(
+            self.peek(),
+            Tok::TyU0
+                | Tok::TyU8
+                | Tok::TyU16
+                | Tok::TyU32
+                | Tok::TyU64
+                | Tok::TyI0
+                | Tok::TyI8
+                | Tok::TyI16
+                | Tok::TyI32
+                | Tok::TyI64
+                | Tok::TyF64
+                | Tok::TyBool
+        ) {
+            return true;
+        }
+        let Tok::Ident(name) = self.peek() else {
+            return false;
+        };
+        if !self.type_names.contains(name) {
+            return false;
+        }
+        let mut offset = 1;
+        while matches!(self.peek_at(offset), Tok::Star) {
+            offset += 1;
+        }
+        matches!(self.peek_at(offset), Tok::RParen)
     }
 
     pub fn parse_program(&mut self) -> Result<Vec<TopLevel>> {
@@ -432,7 +489,10 @@ impl Parser {
                     args.push(self.parse_assign()?);
                 }
                 self.expect(&Tok::Semi)?;
-                Ok(StmtKind::ExprStmt(ExprKind::Call("Print".to_string(), args)))
+                Ok(StmtKind::ExprStmt(ExprKind::Call(
+                    "Print".to_string(),
+                    args,
+                )))
             }
             _ => {
                 let s = self.parse_simple_stmt()?;
@@ -920,7 +980,7 @@ impl Parser {
             Tok::Ident(name) => {
                 if name == "sizeof" && *self.peek() == Tok::LParen {
                     self.bump();
-                    if self.is_type_start() {
+                    if self.is_sizeof_type() {
                         let ty = self.parse_type()?;
                         self.expect(&Tok::RParen)?;
                         return Ok(ExprKind::SizeOf(ty));
@@ -970,7 +1030,7 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::Parser;
-    use crate::lexer::Lexer;
+    use crate::lexer::{Lexer, Tok};
 
     #[test]
     fn parses_named_struct_local_variables() {
@@ -1007,5 +1067,34 @@ mod tests {
         let src = "I32 main() { switch (1) { case -1: break; case 'a': break; default: break; } return 0; }";
         let tokens = Lexer::new(src).tokenize().unwrap();
         assert!(Parser::new(tokens).parse_program().is_ok());
+    }
+
+    #[test]
+    fn parses_named_types_with_pointer_chains_in_local_declarations() {
+        let src = "class Node { I64 value; }; U0 Main() { Node **head; return; }";
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        assert!(format!("{program:?}").contains("Ptr(Ptr(Named(\"Node\")))"));
+    }
+
+    #[test]
+    fn distinguishes_named_type_sizeof_from_expression_sizeof() {
+        let src =
+            "class Node { I64 value; }; U0 Main() { I64 a = sizeof(Node**); I64 b = sizeof(a); }";
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let ast = format!("{program:?}");
+        assert!(ast.contains("SizeOf(Ptr(Ptr(Named(\"Node\"))))"), "{ast}");
+        assert!(ast.contains("SizeOfExpr(Ident(\"a\"))"), "{ast}");
+    }
+
+    #[test]
+    fn parser_adds_eof_for_empty_or_unterminated_token_streams() {
+        assert!(Parser::new(Vec::new()).parse_program().unwrap().is_empty());
+        assert!(
+            Parser::new(vec![(Tok::TyI64, 4), (Tok::Ident("x".into()), 4)])
+                .parse_program()
+                .is_err()
+        );
     }
 }

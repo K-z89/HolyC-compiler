@@ -11,6 +11,33 @@
 use anyhow::{bail, Result};
 use std::collections::HashMap;
 
+fn split_source_lines(source: &str) -> Vec<&str> {
+    let bytes = source.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches!(bytes[i], b'\n' | b'\r') {
+            lines.push(&source[start..i]);
+            if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < source.len() {
+        lines.push(&source[start..]);
+    }
+    lines
+}
+
+pub fn source_line_count(source: &str) -> usize {
+    split_source_lines(source).len()
+}
+
 fn is_ident_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
@@ -32,7 +59,7 @@ pub fn preprocess(source: &str) -> Result<String> {
     // Collect source into lines, then merge continuation lines for macro
     // invocations. The merged logical line keeps embedded newlines so that
     // line numbers in `out` still match `source` (one '\n' per source line).
-    let raw_lines: Vec<&str> = source.lines().collect();
+    let raw_lines = split_source_lines(source);
     let mut idx = 0usize;
     let total_lines = raw_lines.len();
 
@@ -49,7 +76,10 @@ pub fn preprocess(source: &str) -> Result<String> {
                 None => (body, ""),
             };
             let cleaned;
-            let rest = if matches!(directive, "define" | "undef" | "ifdef" | "ifndef") {
+            let rest = if directive == "define" {
+                cleaned = strip_line_comment(rest);
+                cleaned.as_str()
+            } else if matches!(directive, "undef" | "ifdef" | "ifndef") {
                 cleaned = strip_trailing_comment(rest);
                 cleaned.as_str()
             } else {
@@ -267,44 +297,76 @@ fn needs_more_lines(
 }
 
 fn strip_trailing_comment(s: &str) -> String {
-    let b = s.as_bytes();
+    let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
-    let mut quote: Option<u8> = None;
+    let mut quote: Option<char> = None;
     let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
+    while i < chars.len() {
+        let c = chars[i];
         if let Some(q) = quote {
-            out.push(c as char);
-            if c == b'\\' && i + 1 < b.len() {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
                 i += 1;
-                out.push(b[i] as char);
+                out.push(chars[i]);
             } else if c == q {
                 quote = None;
             }
             i += 1;
             continue;
         }
-        if c == b'"' || c == b'\'' {
+        if c == '"' || c == '\'' {
             quote = Some(c);
-            out.push(c as char);
+            out.push(c);
             i += 1;
             continue;
         }
-        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
             // Line comment: drop the rest of the line.
             break;
         }
-        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
             // Block comment: skip it, replace with a space, keep scanning.
             i += 2;
-            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
                 i += 1;
             }
-            i += 2; // skip "*/"
+            if i + 1 < chars.len() {
+                i += 2;
+            } else {
+                i = chars.len();
+            }
             out.push(' ');
             continue;
         }
-        out.push(c as char);
+        out.push(c);
+        i += 1;
+    }
+    out.trim_end().to_string()
+}
+
+fn strip_line_comment(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut quote = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            out.push(c);
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            break;
+        } else {
+            out.push(c);
+        }
         i += 1;
     }
     out.trim_end().to_string()
@@ -691,7 +753,7 @@ fn substitute_line(line: &str, macros: &HashMap<String, String>, in_block: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::preprocess;
+    use super::{preprocess, source_line_count};
 
     #[test]
     fn defines_are_substituted_outside_strings_and_comments() {
@@ -699,6 +761,24 @@ mod tests {
         let out = preprocess(src).unwrap();
         assert!(out.contains("I64 x = 10; // N"), "{out}");
         assert!(out.contains("\"N\""), "{out}");
+    }
+
+    #[test]
+    fn define_preserves_unicode_and_block_comments_but_strips_trailing_line_comment() {
+        let src = "#define S \"سلام // متن\" /* comment */ // trailing\nS\n";
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("\"سلام // متن\" /* comment */"), "{out}");
+        assert!(!out.contains("trailing"), "{out}");
+    }
+
+    #[test]
+    fn preprocesses_directives_with_carriage_return_line_endings() {
+        let src = "#define X 3\rI64 a = X;\rI64 b = X;\r";
+        let out = preprocess(src).unwrap();
+        assert_eq!(source_line_count(src), 3);
+        assert_eq!(out.lines().count(), 3);
+        assert!(out.contains("I64 a = 3;"), "{out}");
+        assert!(out.contains("I64 b = 3;"), "{out}");
     }
 
     #[test]

@@ -67,7 +67,9 @@ fn fold_stmt(s: Stmt) -> Stmt {
                 ExprKind::IntLit(v) if *v != 0 => return StmtKind::Block(then_branch),
                 ExprKind::IntLit(_) => return StmtKind::Block(else_branch.unwrap_or_default()),
                 ExprKind::BoolLit(true) => return StmtKind::Block(then_branch),
-                ExprKind::BoolLit(false) => return StmtKind::Block(else_branch.unwrap_or_default()),
+                ExprKind::BoolLit(false) => {
+                    return StmtKind::Block(else_branch.unwrap_or_default())
+                }
                 _ => {}
             }
             StmtKind::If {
@@ -160,11 +162,15 @@ fn fold_expr(e: Expr) -> Expr {
                 _ => ExprKind::Ternary(Box::new(c), Box::new(t), Box::new(f)),
             }
         }
-        ExprKind::Assign(l, r) => ExprKind::Assign(Box::new(fold_expr(*l)), Box::new(fold_expr(*r))),
+        ExprKind::Assign(l, r) => {
+            ExprKind::Assign(Box::new(fold_expr(*l)), Box::new(fold_expr(*r)))
+        }
         ExprKind::CompoundAssign(op, l, r) => {
             ExprKind::CompoundAssign(op, Box::new(fold_expr(*l)), Box::new(fold_expr(*r)))
         }
-        ExprKind::Call(name, args) => ExprKind::Call(name, args.into_iter().map(fold_expr).collect()),
+        ExprKind::Call(name, args) => {
+            ExprKind::Call(name, args.into_iter().map(fold_expr).collect())
+        }
         ExprKind::Index(e, i) => ExprKind::Index(Box::new(fold_expr(*e)), Box::new(fold_expr(*i))),
         ExprKind::Field(e, n) => ExprKind::Field(Box::new(fold_expr(*e)), n),
         ExprKind::ArrowField(e, n) => ExprKind::ArrowField(Box::new(fold_expr(*e)), n),

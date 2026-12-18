@@ -23,11 +23,11 @@ fn banner() {
         " |_| |_|\\___/|_|\\__|\\_____|   holycc {} — a HolyC compiler",
         env!("CARGO_PKG_VERSION")
     );
-    println!("{RESET}{DIM}  multi-stage frontend -> semantic checks -> C99 backend -> native toolchain{RESET}\n");
+    println!("{RESET}{DIM}  multi-stage frontend -> semantic checks -> GNU C backend -> native toolchain{RESET}\n");
 }
 
 /// holycc: a from-scratch HolyC compiler.
-/// Pipeline: HolyC source -> lex -> parse -> AST -> generate C99 -> invoke
+/// Pipeline: HolyC source -> lex -> parse -> AST -> generate GNU-compatible C -> invoke
 /// the system C compiler (gcc/clang) to produce a native binary.
 #[derive(ClapParser, Debug)]
 #[command(name = "holycc", version, about)]
@@ -108,7 +108,7 @@ struct Args {
     #[arg(long)]
     debug: bool,
 
-    /// Enable compiler sanitizers (address, undefined, or address,undefined)
+    /// Enable compiler sanitizers (address, undefined, leak, thread; comma-separated)
     #[arg(long)]
     sanitize: Option<String>,
 
@@ -165,7 +165,7 @@ fn run(args: Args) -> anyhow::Result<()> {
         std::fs::read_to_string(&args.input)
             .map_err(|e| anyhow::anyhow!("failed to read {}: {e}", args.input.display()))
     })?;
-    let line_count = source.lines().count();
+    let line_count = holyc_compiler::preprocess::source_line_count(&source);
     let source = stage(args.quiet, "preprocess", || {
         holyc_compiler::preprocess::preprocess(&source)
     })?;
@@ -299,7 +299,7 @@ fn run(args: Args) -> anyhow::Result<()> {
 
     if let Some(report_path) = &args.build_report {
         let report = format!(
-            "{{\n  \"holycc_version\": \"{}\",\n  \"input\": \"{}\",\n  \"backend\": \"c99\",\n  \"c_compiler\": \"{}\",\n  \"source_lines\": {},\n  \"tokens\": {},\n  \"functions\": {},\n  \"generated_c_bytes\": {}\n}}\n",
+            "{{\n  \"holycc_version\": \"{}\",\n  \"input\": \"{}\",\n  \"backend\": \"gnu-c11\",\n  \"c_compiler\": \"{}\",\n  \"source_lines\": {},\n  \"tokens\": {},\n  \"functions\": {},\n  \"generated_c_bytes\": {}\n}}\n",
             env!("CARGO_PKG_VERSION"), json_escape(&args.input.display().to_string()),
             json_escape(&args.cc), line_count, tok_count, fn_count, c_source.len()
         );

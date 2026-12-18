@@ -1,5 +1,5 @@
-//! Code generator: walks the AST and emits standard C99, which is then
-//! compiled with the system's gcc/clang to produce a native binary.
+//! Code generator: walks the AST and emits C using GNU extensions, which is
+//! then compiled with the system's gcc/clang to produce a native binary.
 
 use crate::ast::*;
 use crate::optimize;
@@ -37,9 +37,9 @@ fn collect_decl_names(stmts: &[Stmt], names: &mut std::collections::BTreeSet<Str
                     collect_decl_names(b, names);
                 }
             }
-            StmtKind::While { body, .. } | StmtKind::DoWhile { body, .. } | StmtKind::Block(body) => {
-                collect_decl_names(body, names)
-            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::Block(body) => collect_decl_names(body, names),
             StmtKind::For { init, body, .. } => {
                 if let Some(i) = init {
                     collect_decl_names(std::slice::from_ref(i.as_ref()), names);
@@ -409,7 +409,9 @@ fn emit_expr(e: &Expr) -> String {
             format!("({}{})", emit_expr(e), if *is_inc { "++" } else { "--" })
         }
         ExprKind::Binary(BinOp::Pow, l, r) => format!("HC_POW({}, {})", emit_expr(l), emit_expr(r)),
-        ExprKind::Binary(op, l, r) => format!("({} {} {})", emit_expr(l), binop_sym(*op), emit_expr(r)),
+        ExprKind::Binary(op, l, r) => {
+            format!("({} {} {})", emit_expr(l), binop_sym(*op), emit_expr(r))
+        }
         ExprKind::Assign(l, r) => format!("({} = {})", emit_expr(l), emit_expr(r)),
         ExprKind::CompoundAssign(op, l, r) => {
             format!("({} {}= {})", emit_expr(l), binop_sym(*op), emit_expr(r))
@@ -564,9 +566,39 @@ fn emit_print_call(args: &[Expr]) -> Option<String> {
         }
         let mut spec = String::from("%");
         i += 1;
-        while i < chars.len() && "-+ #0123456789.".contains(chars[i]) {
+        while i < chars.len() && "-+ #0'".contains(chars[i]) {
             spec.push(chars[i]);
             i += 1;
+        }
+        if chars.get(i) == Some(&'*') {
+            spec.push('*');
+            casts.push(Some("int"));
+            i += 1;
+            if i < chars.len() && chars[i].is_ascii_digit() {
+                return None;
+            }
+        } else {
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                spec.push(chars[i]);
+                i += 1;
+            }
+        }
+        if chars.get(i) == Some(&'.') {
+            spec.push('.');
+            i += 1;
+            if chars.get(i) == Some(&'*') {
+                spec.push('*');
+                casts.push(Some("int"));
+                i += 1;
+                if i < chars.len() && chars[i].is_ascii_digit() {
+                    return None;
+                }
+            } else {
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    spec.push(chars[i]);
+                    i += 1;
+                }
+            }
         }
         let mut modifiers = String::new();
         while i < chars.len() && "hlzjt".contains(chars[i]) {
@@ -578,18 +610,17 @@ fn emit_print_call(args: &[Expr]) -> Option<String> {
         }
         let conv = chars[i];
         i += 1;
-        // `h`/`hh` ask for a narrower read; leave such conversions untouched.
         let narrow = modifiers.starts_with('h');
         match conv {
             'd' | 'i' if narrow => {
                 spec.push_str(&modifiers);
                 spec.push(conv);
-                casts.push(None);
+                casts.push(Some("int"));
             }
             'u' | 'x' | 'X' | 'o' if narrow => {
                 spec.push_str(&modifiers);
                 spec.push(conv);
-                casts.push(None);
+                casts.push(Some("int"));
             }
             'd' | 'i' => {
                 spec.push_str("lld");
@@ -600,9 +631,21 @@ fn emit_print_call(args: &[Expr]) -> Option<String> {
                 spec.push(conv);
                 casts.push(Some("unsigned long long"));
             }
-            'c' | 's' | 'f' | 'e' | 'g' | 'E' | 'G' | 'p' => {
+            'c' => {
                 spec.push(conv);
-                casts.push(None);
+                casts.push(Some("int"));
+            }
+            's' => {
+                spec.push(conv);
+                casts.push(Some("char *"));
+            }
+            'f' | 'e' | 'g' | 'E' | 'G' => {
+                spec.push(conv);
+                casts.push(Some("double"));
+            }
+            'p' => {
+                spec.push(conv);
+                casts.push(Some("void *"));
             }
             _ => return None,
         }
@@ -663,6 +706,37 @@ mod tests {
         let out = super::emit_print_call(&args).unwrap();
         assert!(out.contains("%lld %lld %llu"), "{out}");
         assert!(out.contains("((long long)1)"), "{out}");
+    }
+
+    #[test]
+    fn print_converts_variadic_arguments_to_the_expected_c_types() {
+        let args = vec![
+            ExprKind::StrLit("%hd %c %f %s %p\n".into()),
+            ExprKind::IntLit(1),
+            ExprKind::IntLit(2),
+            ExprKind::IntLit(3),
+            ExprKind::StrLit("text".into()),
+            ExprKind::Ident("ptr".into()),
+        ];
+        let out = super::emit_print_call(&args).unwrap();
+        assert!(out.contains("((int)1)"), "{out}");
+        assert!(out.contains("((int)2)"), "{out}");
+        assert!(out.contains("((double)3)"), "{out}");
+        assert!(out.contains("((char *)\"text\")"), "{out}");
+        assert!(out.contains("((void *)ptr)"), "{out}");
+    }
+
+    #[test]
+    fn print_casts_dynamic_width_and_precision_to_int() {
+        let args = vec![
+            ExprKind::StrLit("%*.*f".into()),
+            ExprKind::IntLit(8),
+            ExprKind::IntLit(2),
+            ExprKind::FloatLit(1.25),
+        ];
+        let out = super::emit_print_call(&args).unwrap();
+        assert!(out.contains("\"%*.*f\""), "{out}");
+        assert!(out.contains("((int)8), ((int)2), ((double)1.25)"), "{out}");
     }
 
     #[test]
@@ -761,7 +835,10 @@ mod int_literal_tests {
             "(-9223372036854775807LL - 1)"
         );
         assert_eq!(emit_expr(&ExprKind::IntLit(-5)), "-5");
-        assert_eq!(emit_expr(&ExprKind::IntLit(i64::MAX)), "9223372036854775807");
+        assert_eq!(
+            emit_expr(&ExprKind::IntLit(i64::MAX)),
+            "9223372036854775807"
+        );
     }
 
     #[test]
