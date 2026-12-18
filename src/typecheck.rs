@@ -305,6 +305,10 @@ impl Checker<'_> {
                     } else {
                         ty.clone()
                     };
+                    self.scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(name.clone(), effective.clone());
                     if let Some(e) = init {
                         let got = self.expr(e)?;
                         if !init_compatible(&effective, e, &got) {
@@ -314,10 +318,6 @@ impl Checker<'_> {
                             )));
                         }
                     }
-                    self.scopes
-                        .last_mut()
-                        .unwrap()
-                        .insert(name.clone(), effective);
                 }
                 StmtKind::ExprStmt(e) => {
                     self.expr(e)?;
