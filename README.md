@@ -1,2 +1,0 @@
-# HolyC-compiler
-HolyC compiler
