@@ -1,0 +1,10 @@
+{
+  "tool": "holyccx",
+  "version": "0.1.0",
+  "os": "linux",
+  "arch": "x86_64",
+  "generated_at": "2026-12-18T00:00:00Z",
+  "results": [
+    {"file": "examples/hello.HC", "status": "ok", "duration_ms": 1.25}
+  ]
+}
