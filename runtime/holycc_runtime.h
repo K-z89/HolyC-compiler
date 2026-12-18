@@ -58,10 +58,10 @@
 #define MemEq(a,b,n)     (memcmp((a), (b), (n)) == 0)
 
 /* -- math -- */
-#define Abs(x)           ((x) < 0 ? -(x) : (x))
-#define Min(a, b)        ((a) < (b) ? (a) : (b))
-#define Max(a, b)        ((a) > (b) ? (a) : (b))
-#define Lerp(a, b, t)    ((a) + (((b) - (a)) * (t)))
+#define Abs(x) ({ __typeof__(x) holycc_x_ = (x); holycc_x_ < 0 ? -holycc_x_ : holycc_x_; })
+#define Min(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ < holycc_b_ ? holycc_a_ : holycc_b_; })
+#define Max(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ > holycc_b_ ? holycc_a_ : holycc_b_; })
+#define Lerp(a, b, t) ({ __typeof__(a) holycc_a_ = (a); holycc_a_ + (((b) - holycc_a_) * (t)); })
 #define Mod(a, b)        fmod((F64)(a), (F64)(b))
 #define Sqrt(x)          sqrt(x)
 #define Pow(x, y)        pow((x), (y))
@@ -78,7 +78,13 @@
 
 /* -- randomness / time -- */
 #define RandU32()        ((U32)rand())
-#define RandRange(lo,hi) ((lo) + (I64)(rand() % (((hi) - (lo)) + 1)))
+static inline I64 HC_RandRange(I64 lo, I64 hi) {
+    if (hi < lo) { I64 t = lo; lo = hi; hi = t; }
+    U64 span = (U64)hi - (U64)lo + 1;
+    if (span == 0) return (I64)(((U64)rand() << 32) ^ (U64)rand());
+    return lo + (I64)((U64)rand() % span);
+}
+#define RandRange(lo, hi) HC_RandRange((I64)(lo), (I64)(hi))
 #define RandSeed(s)      srand((unsigned int)(s))
 #define Now()            ((I64)time(NULL))
 
@@ -103,7 +109,9 @@
 #define BitTest(x, n)    (((x) >> (n)) & 1)
 #define BitSet(x, n)     ((x) |  (1ULL << (n)))
 #define BitClr(x, n)     ((x) & ~(1ULL << (n)))
-#define Clamp(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
+#define Clamp(x, lo, hi) ({ __typeof__(x) holycc_v_ = (x); \
+    __typeof__(lo) holycc_l_ = (lo); __typeof__(hi) holycc_h_ = (hi); \
+    holycc_v_ < holycc_l_ ? holycc_l_ : (holycc_v_ > holycc_h_ ? holycc_h_ : holycc_v_); })
 
 /* -- HolyC power operator (the backtick): ints stay ints, floats use pow() -- */
 static inline I64 holycc_ipow(I64 b, I64 e) {
@@ -125,7 +133,7 @@ static inline I64 Bsr(I64 v) { return v ? 63 - (I64)__builtin_clzll((unsigned lo
 #define BCnt(v)          ((I64)__builtin_popcountll((unsigned long long)(v)))
 
 /* -- more math / conversion (HolyC names) -- */
-#define Sqr(x)           ((x) * (x))
+#define Sqr(x) ({ __typeof__(x) holycc_x_ = (x); holycc_x_ * holycc_x_; })
 #define Ln(x)            log(x)
 #define Log10(x)         log10(x)
 #define Exp(x)           exp(x)
