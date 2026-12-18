@@ -797,25 +797,19 @@ impl Parser {
             Tok::Inc => {
                 self.bump();
                 let e = self.parse_unary()?;
-                Ok(ExprKind::Assign(
-                    Box::new(e.clone()),
-                    Box::new(ExprKind::Binary(
-                        BinOp::Add,
-                        Box::new(e),
-                        Box::new(ExprKind::IntLit(1)),
-                    )),
+                Ok(ExprKind::CompoundAssign(
+                    BinOp::Add,
+                    Box::new(e),
+                    Box::new(ExprKind::IntLit(1)),
                 ))
             }
             Tok::Dec => {
                 self.bump();
                 let e = self.parse_unary()?;
-                Ok(ExprKind::Assign(
-                    Box::new(e.clone()),
-                    Box::new(ExprKind::Binary(
-                        BinOp::Sub,
-                        Box::new(e),
-                        Box::new(ExprKind::IntLit(1)),
-                    )),
+                Ok(ExprKind::CompoundAssign(
+                    BinOp::Sub,
+                    Box::new(e),
+                    Box::new(ExprKind::IntLit(1)),
                 ))
             }
             // cast: (Type) expr  -- only tried when next token after '(' is a type keyword
