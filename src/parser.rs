@@ -327,6 +327,7 @@ impl Parser {
             Tok::Char(c) => Ok(c as u32 as i64),
             Tok::Minus => match self.bump() {
                 Tok::Int(n) => Ok(n.wrapping_neg()),
+                Tok::IntMinMagnitude => Ok(i64::MIN),
                 other => bail!(
                     "line {}: expected integer after '-' in case label, found {:?}",
                     self.line(),
@@ -836,7 +837,12 @@ impl Parser {
             }
             Tok::Minus => {
                 self.bump();
-                Ok(ExprKind::Unary(UnOp::Neg, Box::new(self.parse_unary()?)))
+                if *self.peek() == Tok::IntMinMagnitude {
+                    self.bump();
+                    Ok(ExprKind::IntLit(i64::MIN))
+                } else {
+                    Ok(ExprKind::Unary(UnOp::Neg, Box::new(self.parse_unary()?)))
+                }
             }
             Tok::Not => {
                 self.bump();
@@ -1067,6 +1073,20 @@ mod tests {
         let src = "I32 main() { switch (1) { case -1: break; case 'a': break; default: break; } return 0; }";
         let tokens = Lexer::new(src).tokenize().unwrap();
         assert!(Parser::new(tokens).parse_program().is_ok());
+    }
+
+    #[test]
+    fn parses_minimum_i64_literal_only_with_a_leading_minus() {
+        let src = "I64 Main() { return -9223372036854775808; }";
+        let program = Parser::new(Lexer::new(src).tokenize().unwrap())
+            .parse_program()
+            .unwrap();
+        assert!(format!("{program:?}").contains("IntLit(-9223372036854775808)"));
+
+        let positive = "I64 Main() { return 9223372036854775808; }";
+        assert!(Parser::new(Lexer::new(positive).tokenize().unwrap())
+            .parse_program()
+            .is_err());
     }
 
     #[test]

@@ -4,6 +4,7 @@
 pub enum Tok {
     // literals
     Int(i64),
+    IntMinMagnitude,
     Float(f64),
     Str(String),
     Char(char),
@@ -252,9 +253,13 @@ impl<'a> Lexer<'a> {
                 anyhow::anyhow!("line {}: float literal is out of range", self.line)
             })?))
         } else {
-            Ok(Tok::Int(normalized.parse().map_err(|_| {
-                anyhow::anyhow!("line {}: integer literal is out of range", self.line)
-            })?))
+            if normalized == "9223372036854775808" {
+                Ok(Tok::IntMinMagnitude)
+            } else {
+                Ok(Tok::Int(normalized.parse().map_err(|_| {
+                    anyhow::anyhow!("line {}: integer literal is out of range", self.line)
+                })?))
+            }
         }
     }
 
@@ -298,8 +303,11 @@ impl<'a> Lexer<'a> {
     fn lex_char(&mut self) -> anyhow::Result<Tok> {
         let start_line = self.line;
         self.bump();
-        if self.peek() == 0 || self.peek() == b'\n' || self.peek() == b'\'' {
-            anyhow::bail!("line {start_line}: empty or unterminated character literal");
+        if self.peek() == b'\'' {
+            anyhow::bail!("line {start_line}: empty character literal");
+        }
+        if self.peek() == 0 || matches!(self.peek(), b'\n' | b'\r') {
+            anyhow::bail!("line {start_line}: unterminated character literal");
         }
         let c = self.bump();
         let ch = if c == b'\\' {
@@ -319,10 +327,21 @@ impl<'a> Lexer<'a> {
                     other as char
                 ),
             }
-        } else {
+        } else if c.is_ascii() {
             c as char
+        } else {
+            self.pos -= 1;
+            let rest = std::str::from_utf8(&self.src[self.pos..])?;
+            let ch = rest.chars().next().ok_or_else(|| {
+                anyhow::anyhow!("line {start_line}: unterminated character literal")
+            })?;
+            self.pos += ch.len_utf8();
+            ch
         };
         if self.peek() != b'\'' {
+            if self.peek() == 0 || matches!(self.peek(), b'\n' | b'\r') {
+                anyhow::bail!("line {start_line}: unterminated character literal");
+            }
             anyhow::bail!(
                 "line {start_line}: character literal must contain exactly one character"
             );
@@ -524,7 +543,36 @@ mod tests {
 
     #[test]
     fn rejects_multi_character_char_literal() {
-        assert!(Lexer::new("'ab'").tokenize().is_err());
+        let error = Lexer::new("'ABC'").tokenize().unwrap_err().to_string();
+        assert!(error.contains("character literal must contain exactly one character"));
+    }
+
+    #[test]
+    fn character_literal_diagnostics_distinguish_empty_and_unterminated() {
+        assert!(Lexer::new("''")
+            .tokenize()
+            .unwrap_err()
+            .to_string()
+            .contains("empty character literal"));
+        assert!(Lexer::new("'A")
+            .tokenize()
+            .unwrap_err()
+            .to_string()
+            .contains("unterminated character literal"));
+        assert!(Lexer::new("'\\")
+            .tokenize()
+            .unwrap_err()
+            .to_string()
+            .contains("unterminated character escape"));
+    }
+
+    #[test]
+    fn tokenizes_basic_and_escaped_character_literals() {
+        let tokens = Lexer::new(r#"'A' '\'' '\\' '\n'"#).tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Char('A'));
+        assert_eq!(tokens[1].0, Tok::Char('\''));
+        assert_eq!(tokens[2].0, Tok::Char('\\'));
+        assert_eq!(tokens[3].0, Tok::Char('\n'));
     }
 
     #[test]
@@ -544,6 +592,18 @@ mod tests {
         assert_eq!(tokens[2].0, Tok::Int(65535));
         assert_eq!(tokens[3].0, Tok::Int(1000));
         assert_eq!(tokens[4].0, Tok::Float(12.5));
+    }
+
+    #[test]
+    fn tokenizes_minimum_integer_magnitude_and_unicode_characters() {
+        let tokens = Lexer::new("9223372036854775808 'é'").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::IntMinMagnitude);
+        assert_eq!(tokens[1].0, Tok::Char('é'));
+    }
+
+    #[test]
+    fn rejects_integer_magnitudes_larger_than_i64_min() {
+        assert!(Lexer::new("9223372036854775809").tokenize().is_err());
     }
 
     #[test]
