@@ -1,0 +1,94 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+typedef uint8_t U8; typedef uint32_t U32; typedef uint64_t U64;
+typedef int64_t I64; typedef double F64;
+#include "../holycc_runtime.h"
+
+int main(void) {
+    U8 bits[2] = {0};
+    if (Bts(bits, 9) != 0 || Bt(bits, 9) != 1) return 1;
+    if (Btc(bits, 9) != 1 || Bt(bits, 9) != 0) return 2;
+    if (Bts(bits, 3) != 0 || Btr(bits, 3) != 1) return 3;
+    if (holycc_ipow(2, 10) != 1024) return 4;
+    if (Clamp(12, 0, 10) != 10 || Clamp(-2, 0, 10) != 0) return 5;
+    if (Lerp(2.0, 6.0, 0.5) != 4.0 || Mod(7.0, 4.0) != 3.0 || !IsFinite(1.0)) return 21;
+    if (StrLen("holycc") != 6 || StrCmp("a", "b") >= 0) return 6;
+    char *copy = StrNew("runtime-ok");
+    if (!copy || StrCmp(copy, "runtime-ok") != 0) return 7;
+    Free(copy);
+    char *dup = StrDup("portable");
+    if (!dup || StrCmp(dup, "portable") != 0) return 14;
+    Free(dup);
+    U32 *array = (U32 *)CAllocArray(4, sizeof(U32));
+    if (!array) return 15;
+    array[2] = 42;
+    if (array[2] != 42) return 16;
+    U32 *grown = (U32 *)ReAllocArray(array, 8, sizeof(U32));
+    if (!grown || grown[2] != 42) { Free(grown ? grown : array); return 17; }
+    Free(grown);
+    if (MAllocArray(SIZE_MAX, 2) != NULL) return 18;
+    if (!MemEq("abc", "abc", 3) || MemEq("abc", "abd", 3)) return 19;
+    if (!IsAlpha('A') || !IsDigit('7') || !IsSpace(' ')) return 20;
+    char bounded[5];
+    StrNCpy(bounded, "abcdef", sizeof(bounded));
+    if (StrCmp(bounded, "abcd") != 0) return 8;
+    U8 overlap[] = "12345";
+    MemMove(overlap + 1, overlap, 4);
+    if (MemCmp(overlap, "11234", 5) != 0) return 9;
+    if (StrToU64("0xFF") != 255 || StrToI64Base("101", 2) != 5) return 10;
+    FILE *tmp = tmpfile();
+    if (!tmp) return 11;
+    if (FileWrite(tmp, "ok", 2) != 2 || FileSeek(tmp, 0, SEEK_SET) != 0) return 12;
+    char readback[3] = {0};
+    if (FileRead(tmp, readback, 2) != 2 || StrCmp(readback, "ok") != 0) return 13;
+    FileClose(tmp);
+    char trim_buf[] = "  HolyCC  ";
+    if (StrCmp(StrTrim(trim_buf), "HolyCC") != 0) return 22;
+    if (!StrStartsWith("HolyCompiler", "Holy") || !StrEndsWith("HolyCompiler", "Compiler")) return 23;
+    if (StrHash("abc") != StrHash("abc") || StrHash("abc") == StrHash("abd")) return 24;
+    char *replaced = StrReplace("a-b-a", "a", "xyz");
+    if (!replaced || StrCmp(replaced, "xyz-b-xyz") != 0) return 25;
+    Free(replaced);
+    U64 bits64 = UINT64_C(0x123456789ABCDEF0);
+    if (RotL64(RotR64(bits64, 13), 13) != bits64) return 26;
+    char left[] = "left", right[] = "rite";
+    MemSwap(left, right, 4);
+    if (StrCmp(left, "rite") || StrCmp(right, "left")) return 27;
+    FILE *all = tmpfile();
+    if (!all || FileWriteAll(all, "binary\0data", 11) != 11 || FileSeek(all, 0, SEEK_SET) != 0) return 28;
+    void *all_data = NULL;
+    if (FileReadAll(all, &all_data) != 11 || !all_data || memcmp(all_data, "binary\0data", 11) != 0) return 29;
+    Free(all_data); FileClose(all);
+
+    /* 5.0 arena allocator: alignment, growth and bulk reset. */
+    HolyCCArena arena; ArenaInit(&arena, 128);
+    U32 *arena_words = (U32*)ArenaAllocAligned(&arena, 4 * sizeof(U32), _Alignof(U32));
+    void *over_aligned = ArenaAllocAligned(&arena, 17, 64);
+    char *arena_text = (char*)ArenaAlloc(&arena, 6);
+    if (!arena_words || !over_aligned || !arena_text ||
+        ((uintptr_t)arena_words % _Alignof(U32)) != 0 || ((uintptr_t)over_aligned % 64) != 0) return 30;
+    arena_words[2] = 77; memcpy(arena_text, "arena", 6);
+    if (arena_words[2] != 77 || StrCmp(arena_text, "arena") != 0) return 31;
+    ArenaReset(&arena);
+
+    /* Growable byte buffer, including embedded NUL bytes. */
+    HolyCCBuffer buffer = {0};
+    const U8 payload[] = {'A', 0, 'B', 'C'};
+    if (!BufferAppend(&buffer, payload, sizeof(payload)) || buffer.len != 4 ||
+        memcmp(buffer.data, payload, 4) != 0) return 32;
+    BufferClear(&buffer);
+    if (buffer.len != 0 || !BufferAppend(&buffer, "ok", 2)) return 33;
+    BufferFree(&buffer);
+    if (buffer.data || buffer.len || buffer.capacity) return 34;
+
+    if (CRC32("123456789", 9) != UINT32_C(0xCBF43926)) return 35;
+    if (!UTF8Valid("HolyCC", 6) || !UTF8Valid("\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7", 10) ||
+        UTF8Valid("\xC0\xAF", 2) || UTF8Valid("\xED\xA0\x80", 3)) return 36;
+    if (StrCmp(PathExtension("src/main.HC"), ".HC") != 0 ||
+        !PathHasExtension("src/main.HC", "hc") || PathHasExtension("README", "md")) return 37;
+    puts("runtime smoke: ok");
+    return 0;
+}
