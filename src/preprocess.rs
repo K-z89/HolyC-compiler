@@ -29,11 +29,19 @@ pub fn preprocess(source: &str) -> Result<String> {
     let mut in_block_comment = false;
     let mut function_in_block_comment = false;
 
-    for (idx, raw) in source.lines().enumerate() {
+    // Collect source into lines, then merge continuation lines for macro
+    // invocations. The merged logical line keeps embedded newlines so that
+    // line numbers in `out` still match `source` (one '\n' per source line).
+    let raw_lines: Vec<&str> = source.lines().collect();
+    let mut idx = 0usize;
+    let total_lines = raw_lines.len();
+
+    while idx < total_lines {
         let line_no = idx + 1;
         let active = stack.iter().all(|f| f.0);
-        let trimmed = raw.trim_start();
+        let trimmed = raw_lines[idx].trim_start();
 
+        // A directive line is never merged with following lines.
         if !in_block_comment && trimmed.starts_with('#') {
             let body = trimmed[1..].trim();
             let (directive, rest) = match body.find(char::is_whitespace) {
@@ -116,30 +124,146 @@ pub fn preprocess(source: &str) -> Result<String> {
                 other => bail!("line {line_no}: unknown preprocessor directive '#{other}'"),
             }
             out.push('\n');
+            idx += 1;
             continue;
         }
 
         if !active {
             // Keep block-comment state accurate even in skipped regions.
-            update_block_state(raw, &mut in_block_comment);
+            update_block_state(raw_lines[idx], &mut in_block_comment);
             out.push('\n');
+            idx += 1;
             continue;
         }
 
-        let object_expanded = substitute_line(raw, &macros, &mut in_block_comment);
-        out.push_str(&expand_function_macros(
+        // Try to merge continuation lines if this line opens a macro call that
+        // is not closed on the same line. We only merge when an identifier
+        // followed by '(' appears whose matching ')' is missing.
+        let mut logical = raw_lines[idx].to_string();
+        let mut consumed = 1usize;
+        while needs_more_lines(&logical, &function_macros) && idx + consumed < total_lines {
+            logical.push('\n');
+            logical.push_str(raw_lines[idx + consumed]);
+            consumed += 1;
+        }
+
+        let object_expanded = substitute_line(&logical, &macros, &mut in_block_comment);
+        let expanded = expand_function_macros(
             &object_expanded,
             &function_macros,
             0,
             &mut function_in_block_comment,
-        )?);
-        out.push('\n');
+        )?;
+        out.push_str(&expanded);
+        // Emit one newline per source line consumed (to keep line numbers).
+        for _ in 0..consumed {
+            out.push('\n');
+        }
+        idx += consumed;
     }
 
     if !stack.is_empty() {
         bail!("unterminated #ifdef/#ifndef: missing #endif");
     }
     Ok(out)
+}
+
+/// Returns true if `line` looks like it contains an unclosed macro-invocation
+/// argument list. Only function-like macros defined in the current translation
+/// unit are considered. This is a heuristic: it looks for an identifier that
+/// is a known function-like macro followed (ignoring whitespace) by '(' and
+/// checks whether the parentheses balance on the same line.
+fn needs_more_lines(
+    line: &str,
+    function_macros: &HashMap<String, (Vec<String>, bool, String)>,
+) -> bool {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    let mut in_block = false;
+    while i < chars.len() {
+        if in_block {
+            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                in_block = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            in_block = true;
+            i += 2;
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            return false;
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
+            let q = chars[i];
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if is_ident_start(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && is_ident_char(chars[i]) {
+                i += 1;
+            }
+            let name: String = chars[start..i].iter().collect();
+            if function_macros.contains_key(&name) {
+                let mut j = i;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if chars.get(j) == Some(&'(') {
+                    // Scan to matching ')' counting nested parens.
+                    let mut depth = 1usize;
+                    let mut k = j + 1;
+                    while k < chars.len() && depth > 0 {
+                        let c = chars[k];
+                        if c == '(' {
+                            depth += 1;
+                        } else if c == ')' {
+                            depth -= 1;
+                        } else if c == '"' || c == '\'' {
+                            let q = c;
+                            k += 1;
+                            while k < chars.len() {
+                                if chars[k] == '\\' && k + 1 < chars.len() {
+                                    k += 2;
+                                    continue;
+                                }
+                                if chars[k] == q {
+                                    break;
+                                }
+                                k += 1;
+                            }
+                        }
+                        k += 1;
+                    }
+                    if depth > 0 {
+                        return true;
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn strip_trailing_comment(s: &str) -> String {
@@ -380,6 +504,13 @@ fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)>
                 i += 1;
             }
             i += 2;
+            current.push(' ');
+            continue;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            // Line comment inside macro argument: skip to end of line.
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
             current.push(' ');
             continue;
         } else if c == '(' {
