@@ -1,0 +1,542 @@
+//! Lexer: turns HolyC source text into a flat token stream.
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tok {
+    // literals
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Char(char),
+    Ident(String),
+
+    // keywords
+    KwIf,
+    KwElse,
+    KwWhile,
+    KwFor,
+    KwDo,
+    KwReturn,
+    KwBreak,
+    KwContinue,
+    KwClass,
+    KwUnion,
+    KwSwitch,
+    KwCase,
+    KwDefault,
+    KwTrue,
+    KwFalse,
+    KwExtern,
+    KwPublic,
+    KwImport,
+
+    // builtin types (HolyC's signature type-naming convention)
+    TyU0,
+    TyU8,
+    TyU16,
+    TyU32,
+    TyU64,
+    TyI0,
+    TyI8,
+    TyI16,
+    TyI32,
+    TyI64,
+    TyF64,
+    TyBool,
+
+    // punctuation / operators
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Semi,
+    Comma,
+    Colon,
+    Dot,
+    Arrow,
+    Assign,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    PlusAssign,
+    MinusAssign,
+    StarAssign,
+    SlashAssign,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    AndAnd,
+    OrOr,
+    Not,
+    Amp,
+    Pipe,
+    Caret,
+    Tilde,
+    Shl,
+    Shr,
+    Inc,
+    Dec,
+    Question,
+    Backtick,
+    PercentAssign,
+    AmpAssign,
+    PipeAssign,
+    CaretAssign,
+    ShlAssign,
+    ShrAssign,
+
+    Eof,
+}
+
+pub struct Lexer<'a> {
+    src: &'a [u8],
+    pos: usize,
+    pub line: usize,
+}
+
+impl<'a> Lexer<'a> {
+    pub fn new(src: &'a str) -> Self {
+        Lexer {
+            src: src.as_bytes(),
+            pos: 0,
+            line: 1,
+        }
+    }
+
+    fn peek(&self) -> u8 {
+        *self.src.get(self.pos).unwrap_or(&0)
+    }
+    fn peek2(&self) -> u8 {
+        *self.src.get(self.pos + 1).unwrap_or(&0)
+    }
+    fn bump(&mut self) -> u8 {
+        let c = self.peek();
+        self.pos += 1;
+        if c == b'\n' {
+            self.line += 1;
+        }
+        c
+    }
+
+    fn skip_ws_and_comments(&mut self) -> anyhow::Result<()> {
+        loop {
+            match self.peek() {
+                b' ' | b'\t' | b'\r' | b'\n' => {
+                    self.bump();
+                }
+                b'/' if self.peek2() == b'/' => {
+                    while self.peek() != b'\n' && self.peek() != 0 {
+                        self.bump();
+                    }
+                }
+                b'/' if self.peek2() == b'*' => {
+                    let start_line = self.line;
+                    self.bump();
+                    self.bump();
+                    while !(self.peek() == b'*' && self.peek2() == b'/') && self.peek() != 0 {
+                        self.bump();
+                    }
+                    if self.peek() == 0 {
+                        anyhow::bail!("line {start_line}: unterminated block comment");
+                    }
+                    self.bump();
+                    self.bump();
+                }
+                _ => break,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn tokenize(mut self) -> anyhow::Result<Vec<(Tok, usize)>> {
+        let mut out = Vec::new();
+        loop {
+            self.skip_ws_and_comments()?;
+            let line = self.line;
+            let c = self.peek();
+            if c == 0 {
+                out.push((Tok::Eof, line));
+                break;
+            }
+            let tok = if c.is_ascii_digit() {
+                self.lex_number()?
+            } else if c == b'"' {
+                self.lex_string()?
+            } else if c == b'\'' {
+                self.lex_char()?
+            } else if c.is_ascii_alphabetic() || c == b'_' {
+                self.lex_ident()
+            } else {
+                self.lex_punct()?
+            };
+            out.push((tok, line));
+        }
+        Ok(out)
+    }
+
+    fn lex_number(&mut self) -> anyhow::Result<Tok> {
+        let start = self.pos;
+        // Explicit radix prefixes are accepted as portable extensions. `_` is
+        // a visual separator and is ignored only inside numeric literals.
+        if self.peek() == b'0' && matches!(self.peek2(), b'x' | b'X' | b'b' | b'B' | b'o' | b'O') {
+            let prefix = self.peek2().to_ascii_lowercase();
+            self.bump();
+            self.bump();
+            let digits_start = self.pos;
+            while self.peek().is_ascii_hexdigit() || self.peek() == b'_' {
+                self.bump();
+            }
+            let raw = std::str::from_utf8(&self.src[digits_start..self.pos])?;
+            let digits: String = raw.chars().filter(|c| *c != '_').collect();
+            if digits.is_empty() {
+                anyhow::bail!("line {}: expected digits after radix prefix", self.line);
+            }
+            let radix = match prefix {
+                b'x' => 16,
+                b'b' => 2,
+                b'o' => 8,
+                _ => unreachable!(),
+            };
+            if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+                anyhow::bail!("line {}: invalid base-{radix} integer literal", self.line);
+            }
+            let value = u64::from_str_radix(&digits, radix).map_err(|_| {
+                anyhow::anyhow!("line {}: integer literal is out of range", self.line)
+            })?;
+            return Ok(Tok::Int(value as i64));
+        }
+
+        let mut is_float = false;
+        while self.peek().is_ascii_digit() || self.peek() == b'_' {
+            self.bump();
+        }
+        if self.peek() == b'.' && self.peek2().is_ascii_digit() {
+            is_float = true;
+            self.bump();
+            while self.peek().is_ascii_digit() || self.peek() == b'_' {
+                self.bump();
+            }
+        }
+        if matches!(self.peek(), b'e' | b'E') {
+            let signed = matches!(self.peek2(), b'+' | b'-');
+            let first_digit = self.src.get(self.pos + if signed { 2 } else { 1 });
+            if first_digit.is_some_and(|d| d.is_ascii_digit()) {
+                is_float = true;
+                self.bump();
+                if signed {
+                    self.bump();
+                }
+                while self.peek().is_ascii_digit() || self.peek() == b'_' {
+                    self.bump();
+                }
+            }
+        }
+        let raw = std::str::from_utf8(&self.src[start..self.pos])?;
+        let normalized: String = raw.chars().filter(|c| *c != '_').collect();
+        if is_float {
+            Ok(Tok::Float(normalized.parse()?))
+        } else {
+            Ok(Tok::Int(normalized.parse()?))
+        }
+    }
+
+    fn lex_string(&mut self) -> anyhow::Result<Tok> {
+        let start_line = self.line;
+        self.bump(); // opening quote
+        let mut s: Vec<u8> = Vec::new();
+        while self.peek() != b'"' && self.peek() != 0 {
+            let c = self.bump();
+            if c == b'\\' {
+                if self.peek() == 0 {
+                    anyhow::bail!("line {start_line}: unterminated escape in string literal");
+                }
+                let esc = self.bump();
+                s.push(match esc {
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'r' => b'\r',
+                    b'0' => 0,
+                    b'\\' => b'\\',
+                    b'"' => b'"',
+                    b'\'' => b'\'',
+                    other => anyhow::bail!(
+                        "line {}: unknown escape sequence \\{}",
+                        self.line,
+                        other as char
+                    ),
+                });
+            } else {
+                // Copy raw bytes so multi-byte UTF-8 text (e.g. Persian) survives intact.
+                s.push(c);
+            }
+        }
+        if self.peek() == 0 {
+            anyhow::bail!("line {start_line}: unterminated string literal");
+        }
+        self.bump(); // closing quote
+        Ok(Tok::Str(String::from_utf8_lossy(&s).into_owned()))
+    }
+
+    fn lex_char(&mut self) -> anyhow::Result<Tok> {
+        let start_line = self.line;
+        self.bump();
+        if self.peek() == 0 || self.peek() == b'\n' || self.peek() == b'\'' {
+            anyhow::bail!("line {start_line}: empty or unterminated character literal");
+        }
+        let c = self.bump();
+        let ch = if c == b'\\' {
+            if self.peek() == 0 {
+                anyhow::bail!("line {start_line}: unterminated character escape");
+            }
+            let esc = self.bump();
+            match esc {
+                b'n' => '\n',
+                b't' => '\t',
+                b'r' => '\r',
+                b'0' => '\0',
+                b'\\' => '\\',
+                b'\'' => '\'',
+                other => anyhow::bail!(
+                    "line {start_line}: unknown character escape \\{}",
+                    other as char
+                ),
+            }
+        } else {
+            c as char
+        };
+        if self.peek() != b'\'' {
+            anyhow::bail!(
+                "line {start_line}: character literal must contain exactly one character"
+            );
+        }
+        self.bump();
+        Ok(Tok::Char(ch))
+    }
+
+    fn lex_ident(&mut self) -> Tok {
+        let start = self.pos;
+        while self.peek().is_ascii_alphanumeric() || self.peek() == b'_' {
+            self.bump();
+        }
+        let s = std::str::from_utf8(&self.src[start..self.pos])
+            .unwrap()
+            .to_string();
+        match s.as_str() {
+            "if" => Tok::KwIf,
+            "else" => Tok::KwElse,
+            "while" => Tok::KwWhile,
+            "for" => Tok::KwFor,
+            "do" => Tok::KwDo,
+            "return" => Tok::KwReturn,
+            "break" => Tok::KwBreak,
+            "continue" => Tok::KwContinue,
+            "class" => Tok::KwClass,
+            "union" => Tok::KwUnion,
+            "switch" => Tok::KwSwitch,
+            "case" => Tok::KwCase,
+            "default" => Tok::KwDefault,
+            "TRUE" => Tok::KwTrue,
+            "FALSE" => Tok::KwFalse,
+            "extern" => Tok::KwExtern,
+            "public" => Tok::KwPublic,
+            "import" => Tok::KwImport,
+            "U0" => Tok::TyU0,
+            "U8" => Tok::TyU8,
+            "U16" => Tok::TyU16,
+            "U32" => Tok::TyU32,
+            "U64" => Tok::TyU64,
+            "I0" => Tok::TyI0,
+            "I8" => Tok::TyI8,
+            "I16" => Tok::TyI16,
+            "I32" => Tok::TyI32,
+            "I64" => Tok::TyI64,
+            "F64" => Tok::TyF64,
+            "Bool" => Tok::TyBool,
+            _ => Tok::Ident(s),
+        }
+    }
+
+    fn lex_punct(&mut self) -> anyhow::Result<Tok> {
+        let c = self.bump();
+        let n = self.peek();
+        Ok(match (c, n) {
+            (b'+', b'+') => {
+                self.bump();
+                Tok::Inc
+            }
+            (b'-', b'-') => {
+                self.bump();
+                Tok::Dec
+            }
+            (b'-', b'>') => {
+                self.bump();
+                Tok::Arrow
+            }
+            (b'+', b'=') => {
+                self.bump();
+                Tok::PlusAssign
+            }
+            (b'-', b'=') => {
+                self.bump();
+                Tok::MinusAssign
+            }
+            (b'*', b'=') => {
+                self.bump();
+                Tok::StarAssign
+            }
+            (b'/', b'=') => {
+                self.bump();
+                Tok::SlashAssign
+            }
+            (b'=', b'=') => {
+                self.bump();
+                Tok::Eq
+            }
+            (b'!', b'=') => {
+                self.bump();
+                Tok::Ne
+            }
+            (b'<', b'=') => {
+                self.bump();
+                Tok::Le
+            }
+            (b'>', b'=') => {
+                self.bump();
+                Tok::Ge
+            }
+            (b'<', b'<') => {
+                self.bump();
+                if self.peek() == b'=' {
+                    self.bump();
+                    Tok::ShlAssign
+                } else {
+                    Tok::Shl
+                }
+            }
+            (b'>', b'>') => {
+                self.bump();
+                if self.peek() == b'=' {
+                    self.bump();
+                    Tok::ShrAssign
+                } else {
+                    Tok::Shr
+                }
+            }
+            (b'%', b'=') => {
+                self.bump();
+                Tok::PercentAssign
+            }
+            (b'&', b'=') => {
+                self.bump();
+                Tok::AmpAssign
+            }
+            (b'|', b'=') => {
+                self.bump();
+                Tok::PipeAssign
+            }
+            (b'^', b'=') => {
+                self.bump();
+                Tok::CaretAssign
+            }
+            (b'`', _) => Tok::Backtick,
+            (b'&', b'&') => {
+                self.bump();
+                Tok::AndAnd
+            }
+            (b'|', b'|') => {
+                self.bump();
+                Tok::OrOr
+            }
+            (b'(', _) => Tok::LParen,
+            (b')', _) => Tok::RParen,
+            (b'{', _) => Tok::LBrace,
+            (b'}', _) => Tok::RBrace,
+            (b'[', _) => Tok::LBracket,
+            (b']', _) => Tok::RBracket,
+            (b';', _) => Tok::Semi,
+            (b',', _) => Tok::Comma,
+            (b':', _) => Tok::Colon,
+            (b'.', _) => Tok::Dot,
+            (b'=', _) => Tok::Assign,
+            (b'+', _) => Tok::Plus,
+            (b'-', _) => Tok::Minus,
+            (b'*', _) => Tok::Star,
+            (b'/', _) => Tok::Slash,
+            (b'%', _) => Tok::Percent,
+            (b'<', _) => Tok::Lt,
+            (b'>', _) => Tok::Gt,
+            (b'!', _) => Tok::Not,
+            (b'&', _) => Tok::Amp,
+            (b'|', _) => Tok::Pipe,
+            (b'^', _) => Tok::Caret,
+            (b'~', _) => Tok::Tilde,
+            (b'?', _) => Tok::Question,
+            _ => anyhow::bail!("unexpected character '{}' on line {}", c as char, self.line),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lexer, Tok};
+
+    #[test]
+    fn tokenizes_basic_literals_and_escapes() {
+        let tokens = Lexer::new(r#"42 3.5 "a\n" '\t'"#).tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Int(42));
+        assert_eq!(tokens[1].0, Tok::Float(3.5));
+        assert_eq!(tokens[2].0, Tok::Str("a\n".to_string()));
+        assert_eq!(tokens[3].0, Tok::Char('\t'));
+    }
+
+    #[test]
+    fn rejects_unterminated_block_comment() {
+        assert!(Lexer::new("/* never closed").tokenize().is_err());
+    }
+
+    #[test]
+    fn rejects_unterminated_string() {
+        assert!(Lexer::new("\"never closed").tokenize().is_err());
+    }
+
+    #[test]
+    fn rejects_multi_character_char_literal() {
+        assert!(Lexer::new("'ab'").tokenize().is_err());
+    }
+
+    #[test]
+    fn tokenizes_exponent_floats() {
+        let tokens = Lexer::new("1e3 2.5E-1").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Float(1000.0));
+        assert_eq!(tokens[1].0, Tok::Float(0.25));
+    }
+
+    #[test]
+    fn tokenizes_binary_octal_and_digit_separators() {
+        let tokens = Lexer::new("0b1010 0o17 0xFF_FF 1_000 1_2.5_0")
+            .tokenize()
+            .unwrap();
+        assert_eq!(tokens[0].0, Tok::Int(10));
+        assert_eq!(tokens[1].0, Tok::Int(15));
+        assert_eq!(tokens[2].0, Tok::Int(65535));
+        assert_eq!(tokens[3].0, Tok::Int(1000));
+        assert_eq!(tokens[4].0, Tok::Float(12.5));
+    }
+
+    #[test]
+    fn rejects_invalid_binary_digits() {
+        assert!(Lexer::new("0b102").tokenize().is_err());
+    }
+
+    #[test]
+    fn keeps_utf8_text_in_strings_intact() {
+        let tokens = Lexer::new("\"سلام\"").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Str("سلام".to_string()));
+    }
+}

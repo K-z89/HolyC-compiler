@@ -1,0 +1,572 @@
+//! Minimal HolyC preprocessor.
+//!
+//! Supported directives (each must start its line):
+//! `#define NAME replacement`, `#undef NAME`, `#ifdef NAME`, `#ifndef NAME`,
+//! `#else`, `#endif` and `#include "file.HC"` (treated as `import "file.HC";`).
+//!
+//! Object-like and fixed/variadic function-like macros are supported. Substitution
+//! is token-aware: literals and comments are never changed. Expansion is bounded.
+//! Every directive line is replaced by an empty line (or the generated
+//! `import` statement), so line numbers in later diagnostics stay correct.
+use anyhow::{bail, Result};
+use std::collections::HashMap;
+
+fn is_ident_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Applies the preprocessor to `source` and returns the transformed text.
+pub fn preprocess(source: &str) -> Result<String> {
+    let mut macros: HashMap<String, String> = HashMap::new();
+    let mut function_macros: HashMap<String, (Vec<String>, bool, String)> = HashMap::new();
+    // One entry per open conditional: (currently active, a branch was taken, else seen).
+    let mut stack: Vec<(bool, bool, bool)> = Vec::new();
+    let mut out = String::with_capacity(source.len());
+    let mut in_block_comment = false;
+    let mut function_in_block_comment = false;
+
+    for (idx, raw) in source.lines().enumerate() {
+        let line_no = idx + 1;
+        let active = stack.iter().all(|f| f.0);
+        let trimmed = raw.trim_start();
+
+        if !in_block_comment && trimmed.starts_with('#') {
+            let body = trimmed[1..].trim();
+            let (directive, rest) = match body.find(char::is_whitespace) {
+                Some(p) => (&body[..p], body[p..].trim()),
+                None => (body, ""),
+            };
+            match directive {
+                "define" => {
+                    if active {
+                        let (name, params, variadic, value) = parse_macro_definition(rest)
+                            .ok_or_else(|| anyhow::anyhow!("line {line_no}: malformed #define"))?;
+                        if let Some(params) = params {
+                            function_macros.insert(name, (params, variadic, value));
+                            macros.remove(
+                                rest.split(|c: char| c == '(' || c.is_whitespace())
+                                    .next()
+                                    .unwrap_or(""),
+                            );
+                        } else {
+                            function_macros.remove(&name);
+                            macros.insert(name, value);
+                        }
+                    }
+                }
+                "undef" => {
+                    if active {
+                        macros.remove(rest);
+                        function_macros.remove(rest);
+                    }
+                }
+                "ifdef" | "ifndef" => {
+                    if rest.is_empty() {
+                        bail!("line {line_no}: #{directive} requires a name");
+                    }
+                    let defined = macros.contains_key(rest) || function_macros.contains_key(rest);
+                    let cond = if directive == "ifdef" {
+                        defined
+                    } else {
+                        !defined
+                    };
+                    stack.push((cond, cond, false));
+                }
+                "else" => {
+                    let Some(top) = stack.last_mut() else {
+                        bail!("line {line_no}: #else without matching #ifdef/#ifndef")
+                    };
+                    if top.2 {
+                        bail!("line {line_no}: duplicate #else");
+                    }
+                    top.2 = true;
+                    top.0 = !top.1;
+                    top.1 = true;
+                }
+                "endif" => {
+                    if stack.pop().is_none() {
+                        bail!("line {line_no}: #endif without matching #ifdef/#ifndef");
+                    }
+                }
+                "error" => {
+                    if active {
+                        bail!("line {line_no}: #error {}", rest);
+                    }
+                }
+                "include" => {
+                    if active {
+                        if rest.len() >= 2 && rest.starts_with('"') && rest.ends_with('"') {
+                            out.push_str(&format!("import {};", rest));
+                        } else {
+                            bail!("line {line_no}: #include expects a quoted file name");
+                        }
+                    }
+                }
+                other => bail!("line {line_no}: unknown preprocessor directive '#{other}'"),
+            }
+            out.push('\n');
+            continue;
+        }
+
+        if !active {
+            // Keep block-comment state accurate even in skipped regions.
+            update_block_state(raw, &mut in_block_comment);
+            out.push('\n');
+            continue;
+        }
+
+        let object_expanded = substitute_line(raw, &macros, &mut in_block_comment);
+        out.push_str(&expand_function_macros(
+            &object_expanded,
+            &function_macros,
+            0,
+            &mut function_in_block_comment,
+        )?);
+        out.push('\n');
+    }
+
+    if !stack.is_empty() {
+        bail!("unterminated #ifdef/#ifndef: missing #endif");
+    }
+    Ok(out)
+}
+
+fn parse_macro_definition(rest: &str) -> Option<(String, Option<Vec<String>>, bool, String)> {
+    let bytes = rest.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    let name = &rest[..end];
+    if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() && name.as_bytes()[0] != b'_' {
+        return None;
+    }
+    if bytes.get(end) != Some(&b'(') {
+        return Some((
+            name.to_string(),
+            None,
+            false,
+            rest[end..].trim().to_string(),
+        ));
+    }
+    let close = rest[end + 1..].find(')')? + end + 1;
+    let raw_params = &rest[end + 1..close];
+    let mut params = Vec::new();
+    let mut variadic = false;
+    if !raw_params.trim().is_empty() {
+        for (i, p) in raw_params.split(',').enumerate() {
+            let p = p.trim();
+            if p == "..." {
+                if i + 1 != raw_params.split(',').count() {
+                    return None;
+                }
+                variadic = true;
+                params.push("__VA_ARGS__".to_string());
+            } else if p.chars().next().is_some_and(is_ident_start) && p.chars().all(is_ident_char) {
+                params.push(p.to_string());
+            } else {
+                return None;
+            }
+        }
+    }
+    Some((
+        name.to_string(),
+        Some(params),
+        variadic,
+        rest[close + 1..].trim().to_string(),
+    ))
+}
+
+fn expand_function_macros(
+    line: &str,
+    macros: &HashMap<String, (Vec<String>, bool, String)>,
+    depth: usize,
+    in_block: &mut bool,
+) -> Result<String> {
+    if depth > 32 {
+        bail!("macro expansion exceeded 32 nested expansions");
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if *in_block {
+            out.push(chars[i]);
+            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                out.push('/');
+                i += 2;
+                *in_block = false;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push_str("/*");
+            i += 2;
+            *in_block = true;
+            continue;
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
+            let q = chars[i];
+            out.push(q);
+            i += 1;
+            while i < chars.len() {
+                let c = chars[i];
+                out.push(c);
+                i += 1;
+                if c == '\\' && i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if c == q {
+                    break;
+                }
+            }
+            continue;
+        }
+        if is_ident_start(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && is_ident_char(chars[i]) {
+                i += 1;
+            }
+            let name: String = chars[start..i].iter().collect();
+            if let Some((params, variadic, replacement)) = macros.get(&name) {
+                let mut open = i;
+                while open < chars.len() && chars[open].is_whitespace() {
+                    open += 1;
+                }
+                if chars.get(open) == Some(&'(') {
+                    let (mut args, after) = parse_macro_args(&chars, open)?;
+                    if args.is_empty() && !params.is_empty() {
+                        args.push(String::new());
+                    }
+                    let fixed = if *variadic {
+                        params.len().saturating_sub(1)
+                    } else {
+                        params.len()
+                    };
+                    if args.len() < fixed || (!*variadic && args.len() != params.len()) {
+                        bail!(
+                            "macro {name} expects {} argument(s), got {}",
+                            if *variadic {
+                                format!("at least {fixed}")
+                            } else {
+                                params.len().to_string()
+                            },
+                            args.len()
+                        );
+                    }
+                    let mut expanded = replacement.clone();
+                    for (idx, param) in params.iter().enumerate() {
+                        let value = if *variadic && idx + 1 == params.len() {
+                            args[idx..].join(", ")
+                        } else {
+                            args.get(idx).cloned().unwrap_or_default()
+                        };
+                        expanded = replace_identifier(&expanded, param, &value);
+                    }
+                    out.push_str(&expand_function_macros(
+                        &expanded,
+                        macros,
+                        depth + 1,
+                        in_block,
+                    )?);
+                    i = after;
+                    continue;
+                }
+            }
+            out.push_str(&name);
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn parse_macro_args(chars: &[char], open: usize) -> Result<(Vec<String>, usize)> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut i = open + 1;
+    if chars.get(i) == Some(&')') {
+        return Ok((Vec::new(), i + 1));
+    }
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            current.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                i += 1;
+                current.push(chars[i]);
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            current.push(c);
+        } else if c == '(' {
+            depth += 1;
+            current.push(c);
+        } else if c == ')' {
+            if depth == 0 {
+                args.push(current.trim().to_string());
+                return Ok((args, i + 1));
+            }
+            depth -= 1;
+            current.push(c);
+        } else if c == ',' && depth == 0 {
+            args.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(c);
+        }
+        i += 1;
+    }
+    bail!("unterminated function-like macro invocation")
+}
+
+fn replace_identifier(source: &str, name: &str, value: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push_str("/*");
+            i += 2;
+            while i < chars.len() {
+                out.push(chars[i]);
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    out.push('/');
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
+            let quote = chars[i];
+            out.push(quote);
+            i += 1;
+            while i < chars.len() {
+                let c = chars[i];
+                out.push(c);
+                i += 1;
+                if c == '\\' && i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if c == quote {
+                    break;
+                }
+            }
+            continue;
+        }
+        if is_ident_start(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && is_ident_char(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            if word == name {
+                out.push_str(value);
+            } else {
+                out.push_str(&word);
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn update_block_state(line: &str, in_block: &mut bool) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if *in_block {
+            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                *in_block = false;
+                i += 2;
+                continue;
+            }
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block = true;
+            i += 2;
+            continue;
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            return;
+        } else if chars[i] == '"' || chars[i] == '\'' {
+            let quote = chars[i];
+            i += 1;
+            while i < chars.len() && chars[i] != quote {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+fn substitute_line(line: &str, macros: &HashMap<String, String>, in_block: &mut bool) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if *in_block {
+            out.push(c);
+            if c == '*' && chars.get(i + 1) == Some(&'/') {
+                out.push('/');
+                *in_block = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block = true;
+            out.push_str("/*");
+            i += 2;
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if c == '"' || c == '\'' {
+            out.push(c);
+            i += 1;
+            while i < chars.len() {
+                out.push(chars[i]);
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == c {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if is_ident_start(c) {
+            let start = i;
+            while i < chars.len() && is_ident_char(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            match macros.get(&word) {
+                Some(value) => out.push_str(value),
+                None => out.push_str(&word),
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preprocess;
+
+    #[test]
+    fn defines_are_substituted_outside_strings_and_comments() {
+        let src = "#define N 10\nI64 x = N; // N\nU8 *s = \"N\";\n";
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("I64 x = 10; // N"), "{out}");
+        assert!(out.contains("\"N\""), "{out}");
+    }
+
+    #[test]
+    fn conditionals_select_a_branch_and_keep_line_numbers() {
+        let src = "#define A\n#ifdef A\nI64 a;\n#else\nI64 b;\n#endif\nI64 c;\n";
+        let out = preprocess(src).unwrap();
+        assert_eq!(out.lines().count(), src.lines().count());
+        assert!(
+            out.contains("I64 a;") && !out.contains("I64 b;") && out.contains("I64 c;"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn include_becomes_import() {
+        assert!(preprocess("#include \"math.HC\"\n")
+            .unwrap()
+            .contains("import \"math.HC\";"));
+    }
+
+    #[test]
+    fn function_macros_expand_nested_arguments_and_ignore_literals() {
+        let src = "#define ADD(a,b) ((a)+(b))\n#define TWICE(x) ADD(x,x)\nI64 n = TWICE(3);\nU8 *s = \"ADD(1,2)\"; // ADD(4,5)\n";
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("I64 n = ((3)+(3));"), "{out}");
+        assert!(
+            out.contains("\"ADD(1,2)\"") && out.contains("// ADD(4,5)"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn variadic_macros_and_arity_errors_work() {
+        let src = "#define CALL(fn,...) fn(__VA_ARGS__)\nCALL(sum,1,2,3);\n#define KEEP(x) \"x\" /* x */ x\nKEEP(7);\n";
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("sum(1, 2, 3)"), "{out}");
+        assert!(out.contains("\"x\" /* x */ 7"), "{out}");
+        assert!(preprocess("#define ADD(a,b) a+b\nADD(1);\n").is_err());
+    }
+
+    #[test]
+    fn function_macros_are_visible_to_ifdef_and_block_comments_are_preserved() {
+        let src = "#define F(x) x\n#ifdef F\n/* F(9)\nF(8) */\nI64 x = F(7);\n#endif\n";
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("/* F(9)\nF(8) */"), "{out}");
+        assert!(out.contains("I64 x = 7;"), "{out}");
+    }
+
+    #[test]
+    fn error_directive_fails_only_in_active_branch() {
+        assert!(preprocess("#error stop\n").is_err());
+        assert!(preprocess("#ifdef MISSING\n#error inactive\n#endif\n").is_ok());
+    }
+
+    #[test]
+    fn macro_expansion_has_a_recursion_limit() {
+        let src = "#define A(x) A(x)\nA(1);\n";
+        assert!(preprocess(src).is_err());
+    }
+
+    #[test]
+    fn malformed_directives_are_rejected() {
+        assert!(preprocess("#ifdef A\n").is_err());
+        assert!(preprocess("#endif\n").is_err());
+        assert!(preprocess("#bogus\n").is_err());
+    }
+}
