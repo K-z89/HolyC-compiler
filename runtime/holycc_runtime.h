@@ -58,7 +58,8 @@
 #define MemEq(a,b,n)     (memcmp((a), (b), (n)) == 0)
 
 /* -- math -- */
-#define Abs(x) ({ __typeof__(x) holycc_x_ = (x); holycc_x_ < 0 ? -holycc_x_ : holycc_x_; })
+#define Abs(x) ({ __typeof__(x) holycc_x_ = (x); \
+    holycc_x_ < 0 ? (__typeof__(x))(-(U64)holycc_x_) : holycc_x_; })
 #define Min(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ < holycc_b_ ? holycc_a_ : holycc_b_; })
 #define Max(a, b) ({ __typeof__(a) holycc_a_ = (a); __typeof__(b) holycc_b_ = (b); holycc_a_ > holycc_b_ ? holycc_a_ : holycc_b_; })
 #define Lerp(a, b, t) ({ __typeof__(a) holycc_a_ = (a); holycc_a_ + (((b) - holycc_a_) * (t)); })
@@ -82,7 +83,13 @@ static inline I64 HC_RandRange(I64 lo, I64 hi) {
     if (hi < lo) { I64 t = lo; lo = hi; hi = t; }
     U64 span = (U64)hi - (U64)lo + 1;
     if (span == 0) return (I64)(((U64)rand() << 32) ^ (U64)rand());
-    return lo + (I64)((U64)rand() % span);
+    /* Unbiased rejection sampling: discard values >= largest multiple of span. */
+    U64 limit = UINT64_MAX - (UINT64_MAX % span);
+    U64 r = ((U64)rand() << 32) ^ (U64)rand();
+    while (r >= limit) {
+        r = ((U64)rand() << 32) ^ (U64)rand();
+    }
+    return lo + (I64)(r % span);
 }
 #define RandRange(lo, hi) HC_RandRange((I64)(lo), (I64)(hi))
 #define RandSeed(s)      srand((unsigned int)(s))
