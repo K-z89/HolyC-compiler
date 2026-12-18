@@ -249,7 +249,10 @@ fn check_expr_idents(
             rec(b)?;
             rec(c)
         }
-        ExprKind::Call(_, args) => {
+        ExprKind::Call(name, args) => {
+            if !is_declared(name, scopes, known) {
+                bail!("function '{}': call to undeclared function '{}'", function, name);
+            }
             for a in args {
                 rec(a)?;
             }
