@@ -347,10 +347,22 @@ fn strip_trailing_comment(s: &str) -> String {
 fn strip_line_comment(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
-    let mut quote = None;
+    let mut quote: Option<char> = None;
+    let mut in_block_comment = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        if in_block_comment {
+            out.push(c);
+            if c == '*' && chars.get(i + 1) == Some(&'/') {
+                out.push('/');
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
         if let Some(q) = quote {
             out.push(c);
             if c == '\\' && i + 1 < chars.len() {
@@ -362,6 +374,12 @@ fn strip_line_comment(s: &str) -> String {
         } else if c == '"' || c == '\'' {
             quote = Some(c);
             out.push(c);
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push('/');
+            out.push('*');
+            in_block_comment = true;
+            i += 2;
+            continue;
         } else if c == '/' && chars.get(i + 1) == Some(&'/') {
             break;
         } else {
@@ -769,6 +787,64 @@ mod tests {
         let out = preprocess(src).unwrap();
         assert!(out.contains("\"سلام // متن\" /* comment */"), "{out}");
         assert!(!out.contains("trailing"), "{out}");
+    }
+
+    #[test]
+    fn define_line_comment_stripping_respects_block_comments_and_literals() {
+        let src = concat!(
+            "#define VALUE 10 /* documentation: https://example.com */ + 20\n",
+            "#define TEXT \"/* not a comment */ // still text\" \"escaped \\\" quote\\\\\"\n",
+            "#define MULTI 1 /* first */ /* second */ + 2 // trailing\n",
+            "I32 a = VALUE;\n",
+            "U8 *text = TEXT;\n",
+            "I32 b = MULTI;\n",
+        );
+        let out = preprocess(src).unwrap();
+
+        assert!(
+            out.contains("I32 a = 10 /* documentation: https://example.com */ + 20;"),
+            "{out}"
+        );
+        assert!(
+            out.contains("\"/* not a comment */ // still text\" \"escaped \\\" quote\\\\\""),
+            "{out}"
+        );
+        assert!(
+            out.contains("I32 b = 1 /* first */ /* second */ + 2;"),
+            "{out}"
+        );
+        assert!(!out.contains("trailing"), "{out}");
+    }
+
+    #[test]
+    fn line_comment_stripping_handles_multiline_and_non_nested_block_comments() {
+        let input = "10 /* first line\n// still in comment */ + 20 // trailing";
+        assert_eq!(
+            super::strip_line_comment(input),
+            "10 /* first line\n// still in comment */ + 20"
+        );
+
+        let nested_looking = "10 /* outer /* not nested // still comment */ + 20 // trailing";
+        assert_eq!(
+            super::strip_line_comment(nested_looking),
+            "10 /* outer /* not nested // still comment */ + 20"
+        );
+        assert_eq!(super::strip_line_comment(r"'\'' // trailing"), r"'\''");
+    }
+
+    #[test]
+    fn multiline_source_comments_do_not_start_line_comments() {
+        let src = concat!(
+            "#define VALUE 10\n",
+            "I32 main() {\n",
+            "  /* first line\n",
+            "     // still a block comment */\n",
+            "  return VALUE + 20;\n",
+            "}\n",
+        );
+        let out = preprocess(src).unwrap();
+        assert!(out.contains("// still a block comment */"), "{out}");
+        assert!(out.contains("return 10 + 20;"), "{out}");
     }
 
     #[test]
