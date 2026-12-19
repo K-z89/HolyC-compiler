@@ -324,7 +324,7 @@ impl Parser {
     fn case_value(&mut self) -> Result<i64> {
         match self.bump() {
             Tok::Int(n) => Ok(n),
-            Tok::Char(c) => Ok(c as u32 as i64),
+            Tok::Char(value) => Ok(value),
             Tok::Minus => match self.bump() {
                 Tok::Int(n) => Ok(n.wrapping_neg()),
                 Tok::IntMinMagnitude => Ok(i64::MIN),
@@ -980,7 +980,7 @@ impl Parser {
             Tok::Int(n) => Ok(ExprKind::IntLit(n)),
             Tok::Float(f) => Ok(ExprKind::FloatLit(f)),
             Tok::Str(s) => Ok(ExprKind::StrLit(s)),
-            Tok::Char(c) => Ok(ExprKind::CharLit(c)),
+            Tok::Char(value) => Ok(ExprKind::IntLit(value)),
             Tok::KwTrue => Ok(ExprKind::BoolLit(true)),
             Tok::KwFalse => Ok(ExprKind::BoolLit(false)),
             Tok::Ident(name) => {

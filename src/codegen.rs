@@ -380,16 +380,6 @@ fn emit_expr(e: &Expr) -> String {
         ExprKind::IntLit(n) => emit_int(*n),
         ExprKind::FloatLit(f) => emit_float(*f),
         ExprKind::StrLit(s) => format!("\"{}\"", escape_c_string(s)),
-        ExprKind::CharLit(c) => match c {
-            '\n' => "'\\n'".to_string(),
-            '\t' => "'\\t'".to_string(),
-            '\r' => "'\\r'".to_string(),
-            '\0' => "'\\0'".to_string(),
-            '\'' => "'\\''".to_string(),
-            '\\' => "'\\\\'".to_string(),
-            other if !other.is_ascii() => (*other as u32).to_string(),
-            other => format!("'{}'", other),
-        },
         ExprKind::BoolLit(b) => {
             if *b {
                 "true".into()
@@ -753,8 +743,8 @@ mod tests {
     }
 
     #[test]
-    fn unicode_character_literals_emit_portable_code_points() {
-        assert_eq!(super::emit_expr(&ExprKind::CharLit('é')), "233");
+    fn character_constants_are_emitted_as_integer_values() {
+        assert_eq!(super::emit_expr(&ExprKind::IntLit(0x434241)), "4407873");
     }
 
     #[test]

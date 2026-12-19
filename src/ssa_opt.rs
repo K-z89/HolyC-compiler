@@ -197,7 +197,6 @@ fn scan_expr(e: &Expr, info: &mut ScanInfo) {
         ExprKind::IntLit(_)
         | ExprKind::FloatLit(_)
         | ExprKind::StrLit(_)
-        | ExprKind::CharLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::SizeOf(_) => {}
         ExprKind::Ident(name) => {
@@ -239,7 +238,7 @@ fn ast_op(op: BinaryOp) -> BinOp {
 
 fn expr_ok(e: &Expr, vars: &HashSet<String>) -> bool {
     match e {
-        ExprKind::IntLit(_) | ExprKind::CharLit(_) => true,
+        ExprKind::IntLit(_) => true,
         ExprKind::Ident(n) => vars.contains(n),
         ExprKind::Unary(UnOp::Neg | UnOp::BitNot, x) => expr_ok(x, vars),
         ExprKind::Binary(op, a, b) => map_op(*op).is_some() && expr_ok(a, vars) && expr_ok(b, vars),
@@ -471,7 +470,6 @@ impl Lowering {
     fn lower(&mut self, e: &Expr) -> Option<Atom> {
         match e {
             ExprKind::IntLit(n) => Some(Atom::Const(*n)),
-            ExprKind::CharLit(c) => Some(Atom::Const(*c as u32 as i64)),
             ExprKind::Ident(n) => Some(self.read(n)),
             ExprKind::Unary(UnOp::Neg, x) => {
                 let a = self.lower(x)?;
@@ -733,7 +731,6 @@ mod tests {
     fn eval(e: &Expr, env: &HashMap<String, i64>) -> i64 {
         match e {
             ExprKind::IntLit(n) => *n,
-            ExprKind::CharLit(c) => *c as u32 as i64,
             ExprKind::Ident(n) => *env.get(n).unwrap_or_else(|| panic!("unbound variable {n}")),
             ExprKind::Unary(UnOp::Neg, x) => 0i64.wrapping_sub(eval(x, env)),
             ExprKind::Unary(UnOp::BitNot, x) => !eval(x, env),
