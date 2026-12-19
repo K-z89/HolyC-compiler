@@ -62,7 +62,7 @@ pub enum TopLevel {
     Import(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
     ExprStmt(Expr),
     VarDecl {
@@ -93,6 +93,8 @@ pub enum StmtKind {
     Return(Option<Expr>),
     Break,
     Continue,
+    Goto(String),
+    Label(String),
     Block(Vec<Stmt>),
     Switch {
         subject: Expr,

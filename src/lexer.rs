@@ -19,6 +19,7 @@ pub enum Tok {
     KwReturn,
     KwBreak,
     KwContinue,
+    KwGoto,
     KwClass,
     KwUnion,
     KwSwitch,
@@ -55,6 +56,7 @@ pub enum Tok {
     Comma,
     Colon,
     Dot,
+    Ellipsis,
     Arrow,
     Assign,
     Plus,
@@ -411,6 +413,7 @@ impl<'a> Lexer<'a> {
             "return" => Tok::KwReturn,
             "break" => Tok::KwBreak,
             "continue" => Tok::KwContinue,
+            "goto" => Tok::KwGoto,
             "class" => Tok::KwClass,
             "union" => Tok::KwUnion,
             "switch" => Tok::KwSwitch,
@@ -441,6 +444,11 @@ impl<'a> Lexer<'a> {
         let c = self.bump();
         let n = self.peek();
         Ok(match (c, n) {
+            (b'.', b'.') if self.peek2() == b'.' => {
+                self.bump();
+                self.bump();
+                Tok::Ellipsis
+            }
             (b'+', b'+') => {
                 self.bump();
                 Tok::Inc

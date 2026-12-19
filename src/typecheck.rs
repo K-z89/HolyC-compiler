@@ -407,7 +407,7 @@ impl Checker<'_> {
                         self.nested(b)?;
                     }
                 }
-                StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::Break | StmtKind::Continue | StmtKind::Goto(_) | StmtKind::Label(_) => {}
             }
         }
         Ok(())

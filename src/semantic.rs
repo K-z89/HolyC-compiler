@@ -120,6 +120,7 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
         if let TopLevel::Fn(f) = item {
             let mut loop_depth = 0usize;
             let mut switch_depth = 0usize;
+            validate_goto_targets(&f.body, &f.name)?;
             validate_stmts(&f.body, &f.name, &mut loop_depth, &mut switch_depth)?;
             let mut scopes = vec![f
                 .params
@@ -561,6 +562,75 @@ fn validate_local_scopes(
     Ok(())
 }
 
+fn collect_goto_names(
+    stmts: &[Stmt],
+    labels: &mut HashSet<String>,
+    gotos: &mut HashSet<String>,
+    function: &str,
+) -> Result<()> {
+    for stmt in stmts {
+        match stmt {
+            StmtKind::Label(name) => {
+                if !labels.insert(name.clone()) {
+                    bail!("function '{}': duplicate label '{}'", function, name);
+                }
+            }
+            StmtKind::Goto(name) => {
+                gotos.insert(name.clone());
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::Block(body) => {
+                collect_goto_names(body, labels, gotos, function)?;
+            }
+            StmtKind::For { init, body, .. } => {
+                if let Some(init) = init {
+                    collect_goto_names(
+                        std::slice::from_ref(init.as_ref()),
+                        labels,
+                        gotos,
+                        function,
+                    )?;
+                }
+                collect_goto_names(body, labels, gotos, function)?;
+            }
+            StmtKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_goto_names(then_branch, labels, gotos, function)?;
+                if let Some(other) = else_branch {
+                    collect_goto_names(other, labels, gotos, function)?;
+                }
+            }
+            StmtKind::Switch { cases, .. } => {
+                for (_, body) in cases {
+                    collect_goto_names(body, labels, gotos, function)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_goto_targets(stmts: &[Stmt], function: &str) -> Result<()> {
+    let mut labels = HashSet::new();
+    let mut gotos = HashSet::new();
+    collect_goto_names(stmts, &mut labels, &mut gotos, function)?;
+    for target in gotos {
+        if !labels.contains(&target) {
+            bail!(
+                "function '{}': goto targets undefined label '{}'",
+                function,
+                target
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_stmts(
     stmts: &[Stmt],
     function: &str,
@@ -715,6 +785,34 @@ mod tests {
             body: vec![StmtKind::Break],
         }])];
         assert!(validate(&p).is_ok());
+    }
+
+    #[test]
+    fn accepts_goto_to_function_label() {
+        let p = vec![function(vec![
+            StmtKind::Goto("done".into()),
+            StmtKind::Label("done".into()),
+            StmtKind::Return(Some(ExprKind::IntLit(0))),
+        ])];
+        assert!(validate(&p).is_ok());
+    }
+
+    #[test]
+    fn rejects_undefined_and_duplicate_labels() {
+        let undefined = vec![function(vec![StmtKind::Goto("missing".into())])];
+        assert!(validate(&undefined)
+            .unwrap_err()
+            .to_string()
+            .contains("undefined label 'missing'"));
+
+        let duplicate = vec![function(vec![
+            StmtKind::Label("again".into()),
+            StmtKind::Label("again".into()),
+        ])];
+        assert!(validate(&duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate label 'again'"));
     }
     #[test]
     fn rejects_duplicate_switch_cases() {

@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Added HolyC control-flow support for `goto`/labels and `case start...end:` ranges, with function-local target validation and end-to-end coverage.
 - Refactor: AST enums renamed to `ExprKind` / `StmtKind`; `Expr` and `Stmt` remain as type aliases, so existing signatures keep working.
 - Verified with Rust 1.75: `cargo build --all-targets` (warnings denied) and `cargo test` (all suites) pass; every example matches its expected output with and without `--ssa-opt`.
 

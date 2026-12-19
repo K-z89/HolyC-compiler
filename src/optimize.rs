@@ -110,7 +110,9 @@ fn fold_stmt(s: Stmt) -> Stmt {
             subject: fold_expr(subject),
             cases: cases.into_iter().map(|(l, b)| (l, fold_stmts(b))).collect(),
         },
-        other @ (StmtKind::Break | StmtKind::Continue) => other,
+        other @ (StmtKind::Break | StmtKind::Continue | StmtKind::Goto(_) | StmtKind::Label(_)) => {
+            other
+        }
     }
 }
 

@@ -149,7 +149,11 @@ fn scan_stmts(stmts: &[Stmt], info: &mut ScanInfo) {
                 scan_stmts(body, info);
             }
             StmtKind::Return(Some(e)) => scan_expr(e, info),
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Return(None)
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Goto(_)
+            | StmtKind::Label(_) => {}
             StmtKind::Block(b) => scan_stmts(b, info),
             StmtKind::Switch { subject, cases } => {
                 scan_expr(subject, info);
