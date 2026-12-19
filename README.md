@@ -184,11 +184,24 @@ x is in range
 More examples live in [`examples/`](examples), each with a golden `.expected` output:
 
 ```sh
+holycc examples/hello-world.HC -o hello-world --run
+holycc examples/variables.HC  -o variables  --run
+holycc examples/functions.HC  -o functions  --run
+holycc examples/loops.HC      -o loops      --run
 holycc examples/imports.HC    -I examples/lib -o imports    --run
 holycc examples/preprocess.HC -I examples/lib -o preprocess --run
 holycc examples/ssa.HC --ssa-opt --ssa-report --run
 holycc examples/features.HC --check
 ```
+
+### Beginner example files
+
+| File | Demonstrates |
+| --- | --- |
+| [`examples/hello-world.HC`](examples/hello-world.HC) | Minimal Hello World, including Persian text |
+| [`examples/variables.HC`](examples/variables.HC) | Integers, floating-point values and strings |
+| [`examples/functions.HC`](examples/functions.HC) | Function calls, return values and default arguments |
+| [`examples/loops.HC`](examples/loops.HC) | `for` and `while` loops |
 
 ---
 
@@ -545,6 +558,22 @@ cargo build --release
 # ۲. کامپایل و اجرای اولین برنامه‌ی مقدس
 ./target/release/holycc examples/hello.HC -o hello --run
 ```
+
+مثال‌های کوچک برای شروع یادگیری در پوشه‌ی [`examples/`](examples) قرار دارند:
+
+```sh
+holycc examples/hello-world.HC -o hello-world --run
+holycc examples/variables.HC  -o variables  --run
+holycc examples/functions.HC  -o functions  --run
+holycc examples/loops.HC      -o loops      --run
+```
+
+| فایل | موضوع |
+| --- | --- |
+| [`examples/hello-world.HC`](examples/hello-world.HC) | کوچک‌ترین برنامه و چاپ «سلام دنیا» |
+| [`examples/variables.HC`](examples/variables.HC) | متغیرهای عددی و رشته |
+| [`examples/functions.HC`](examples/functions.HC) | تابع، مقدار بازگشتی و آرگومان پیش‌فرض |
+| [`examples/loops.HC`](examples/loops.HC) | حلقه‌های `for` و `while` |
 
 و این هم مقدس‌ترین «سلام دنیا»ی تاریخ (واقعاً کامپایل می‌شود 😇):
 
