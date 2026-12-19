@@ -365,9 +365,10 @@ let c_source = holyc_compiler::compile_file_to_c(path, &include_dirs)?;
 
 holycc targets GCC/Clang-compatible C output, not a TempleOS clone.
 
-- ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, `goto`, class inheritance, `switch` with `start`/`end`, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
+- ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, class inheritance, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
+- ✅ Supported with limits: `goto` and labels; `switch` ranges (`start...end`, up to 10,000 values); multi-character constants (up to 8 characters)
 - 🏛️ TempleOS-specific facilities (graphics routines, ring-0 execution, compile-and-run-immediately JIT shell) are out of scope
-- 🔎 The runtime uses GNU C extensions and C11 features, so strict ISO C99 compilers are not supported
+- 🔎 The generated code uses GNU C extensions and C11 features; use GCC or Clang in a compatible mode, not a strict ISO C99 compiler
 - 🔎 Type checking is **conservative**: it covers only what the AST represents reliably; the C compiler remains the final judge
 - 🔁 The chained-comparison operator evaluates the middle operand twice. Avoid side effects there.
 
@@ -656,9 +657,11 @@ holycc examples/ssa.HC --ssa-opt --ssa-report --run
 
 ## 🚧 محدودیت‌ها
 
-- ❌ پشتیبانی نمی‌شود: صدا زدن تابع بدون پرانتز (`Foo;`)، `try/catch/throw`، `goto`، ثابت‌های چندکاراکتری (`'ABC'`)، وراثت کلاس، `switch` با `start/end`، `lock`، `Spawn`، `asm {}` درون‌خطی، و `#` و `##` در ماکرو
+- ❌ پشتیبانی نمی‌شود: صدا زدن تابع بدون پرانتز (`Foo;`)، `try/catch/throw`، وراثت کلاس، `lock`، `Spawn`، `asm {}` درون‌خطی، و رشته‌سازی (`#`) و چسباندن توکن‌ها (`##`) در ماکرو
+- ✅ با محدودیت پشتیبانی می‌شود: `goto` و برچسب‌ها؛ بازه‌های `switch` به‌شکل (`start...end`) تا ۱۰٬۰۰۰ مقدار؛ ثابت‌های چندکاراکتری تا ۸ نویسه
 - 🏛️ امکانات ویژه‌ی TempleOS (گرافیک، ring-0، شل JIT) خارج از هدف این پروژه است
-- 🔎 بررسی نوع محافظه‌کارانه است و قاضی نهایی همچنان کامپایلر C است
+- 🔎 کد تولیدشده از قابلیت‌های GNU C و C11 استفاده می‌کند؛ کامپایلر GCC یا Clang در حالت سازگار لازم است و کامپایلر strict ISO C99 پشتیبانی نمی‌شود
+- 🔎 بررسی نوع **محافظه‌کارانه** است و فقط ساختارهایی را پوشش می‌دهد که AST با اطمینان نمایش می‌دهد؛ کامپایلر C بررسی نهایی را انجام می‌دهد
 - 🔁 در مقایسه‌ی زنجیره‌ای، عملوند وسط دو بار ارزیابی می‌شود. اثر جانبی در آن نگذارید.
 
 ## 🧪 تست
