@@ -360,6 +360,11 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Colon) {
+            let name = self.ident_name()?;
+            self.expect(&Tok::Colon)?;
+            return Ok(StmtKind::Label(name));
+        }
         match self.peek().clone() {
             Tok::LBrace => Ok(StmtKind::Block(self.parse_block()?)),
             Tok::KwIf => {
@@ -447,6 +452,12 @@ impl Parser {
                 self.expect(&Tok::Semi)?;
                 Ok(StmtKind::Continue)
             }
+            Tok::KwGoto => {
+                self.bump();
+                let name = self.ident_name()?;
+                self.expect(&Tok::Semi)?;
+                Ok(StmtKind::Goto(name))
+            }
             Tok::KwSwitch => {
                 self.bump();
                 self.expect(&Tok::LParen)?;
@@ -461,6 +472,37 @@ impl Parser {
                     let label = if *self.peek() == Tok::KwCase {
                         self.bump();
                         let v = self.case_value()?;
+                        if *self.peek() == Tok::Ellipsis {
+                            self.bump();
+                            let end = self.case_value()?;
+                            if end < v {
+                                bail!(
+                                    "line {}: case range end {} is before start {}",
+                                    self.line(),
+                                    end,
+                                    v
+                                );
+                            }
+                            let span = end.checked_sub(v).ok_or_else(|| {
+                                anyhow::anyhow!("line {}: case range is too large", self.line())
+                            })?;
+                            if span >= 10_000 {
+                                bail!(
+                                    "line {}: case range is too large (maximum 10000 values)",
+                                    self.line()
+                                );
+                            }
+                            self.expect(&Tok::Colon)?;
+                            let mut body = Vec::new();
+                            while !matches!(self.peek(), Tok::KwCase | Tok::KwDefault | Tok::RBrace)
+                            {
+                                body.push(self.parse_stmt()?);
+                            }
+                            for value in v..=end {
+                                cases.push((Some(value), body.clone()));
+                            }
+                            continue;
+                        }
                         self.expect(&Tok::Colon)?;
                         Some(v)
                     } else {

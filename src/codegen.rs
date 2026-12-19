@@ -323,6 +323,12 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
         StmtKind::Continue => {
             out.push_str("continue;\n");
         }
+        StmtKind::Goto(name) => {
+            writeln!(out, "goto {};", name).unwrap();
+        }
+        StmtKind::Label(name) => {
+            writeln!(out, "{}: ;", name).unwrap();
+        }
         StmtKind::Block(stmts) => {
             out.push_str("{\n");
             for st in stmts {
@@ -335,15 +341,36 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
             writeln!(out, "switch ({}) {{", emit_expr(subject)).unwrap();
             // Like C and HolyC, cases fall through unless the body ends in `break`.
             // The empty statement after the label keeps a following declaration legal.
-            for (label, body) in cases {
+            let mut index = 0;
+            while index < cases.len() {
+                let (label, body) = &cases[index];
                 indent(out, level);
                 match label {
-                    Some(v) => writeln!(out, "case {}: ;", v).unwrap(),
+                    Some(start) => {
+                        let mut end = *start;
+                        while index + 1 < cases.len() {
+                            match &cases[index + 1] {
+                                (Some(next), next_body)
+                                    if end.checked_add(1) == Some(*next) && next_body == body =>
+                                {
+                                    end = *next;
+                                    index += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                        if end == *start {
+                            writeln!(out, "case {}: ;", start).unwrap();
+                        } else {
+                            writeln!(out, "case {} ... {}: ;", start, end).unwrap();
+                        }
+                    }
                     None => writeln!(out, "default: ;").unwrap(),
                 }
                 for st in body {
                     emit_stmt(out, st, level + 1);
                 }
+                index += 1;
             }
             indent(out, level);
             out.push_str("}\n");
