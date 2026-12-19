@@ -7,7 +7,7 @@ pub enum Tok {
     IntMinMagnitude,
     Float(f64),
     Str(String),
-    Char(char),
+    Char(i64),
     Ident(String),
 
     // keywords
@@ -303,51 +303,95 @@ impl<'a> Lexer<'a> {
     fn lex_char(&mut self) -> anyhow::Result<Tok> {
         let start_line = self.line;
         self.bump();
-        if self.peek() == b'\'' {
-            anyhow::bail!("line {start_line}: empty character literal");
-        }
-        if self.peek() == 0 || matches!(self.peek(), b'\n' | b'\r') {
-            anyhow::bail!("line {start_line}: unterminated character literal");
-        }
-        let c = self.bump();
-        let ch = if c == b'\\' {
-            if self.peek() == 0 {
-                anyhow::bail!("line {start_line}: unterminated character escape");
+        let mut chars = Vec::new();
+        loop {
+            match self.peek() {
+                b'\'' => {
+                    if chars.is_empty() {
+                        anyhow::bail!("line {start_line}: empty character literal");
+                    }
+                    self.bump();
+                    break;
+                }
+                0 | b'\n' | b'\r' => {
+                    anyhow::bail!("line {start_line}: unterminated character literal")
+                }
+                _ if chars.len() == 8 => {
+                    anyhow::bail!(
+                        "line {start_line}: character literal exceeds HolyC's 8-character limit"
+                    )
+                }
+                b'\\' => {
+                    self.bump();
+                    chars.push(self.lex_char_escape(start_line)?);
+                }
+                _ => chars.push(self.lex_char_value()?),
             }
-            let esc = self.bump();
-            match esc {
-                b'n' => '\n',
-                b't' => '\t',
-                b'r' => '\r',
-                b'0' => '\0',
-                b'\\' => '\\',
-                b'\'' => '\'',
-                other => anyhow::bail!(
-                    "line {start_line}: unknown character escape \\{}",
-                    other as char
-                ),
-            }
-        } else if c.is_ascii() {
-            c as char
-        } else {
-            self.pos -= 1;
-            let rest = std::str::from_utf8(&self.src[self.pos..])?;
-            let ch = rest.chars().next().ok_or_else(|| {
-                anyhow::anyhow!("line {start_line}: unterminated character literal")
-            })?;
-            self.pos += ch.len_utf8();
-            ch
-        };
-        if self.peek() != b'\'' {
-            if self.peek() == 0 || matches!(self.peek(), b'\n' | b'\r') {
-                anyhow::bail!("line {start_line}: unterminated character literal");
-            }
-            anyhow::bail!(
-                "line {start_line}: character literal must contain exactly one character"
-            );
         }
-        self.bump();
-        Ok(Tok::Char(ch))
+
+        // Keep the frontend's pre-existing code-point value for a single
+        // character. HolyC packs multi-character constants into eight bytes.
+        if chars.len() == 1 {
+            return Ok(Tok::Char(chars[0] as i64));
+        }
+        let packed = chars.iter().enumerate().fold(0u64, |value, (index, ch)| {
+            value | (u64::from(*ch as u8) << (index * 8))
+        });
+        Ok(Tok::Char(packed as i64))
+    }
+
+    fn lex_char_value(&mut self) -> anyhow::Result<u32> {
+        if self.peek().is_ascii() {
+            return Ok(u32::from(self.bump()));
+        }
+        let rest = std::str::from_utf8(&self.src[self.pos..])?;
+        let ch = rest
+            .chars()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("unterminated character literal"))?;
+        self.pos += ch.len_utf8();
+        Ok(ch as u32)
+    }
+
+    fn lex_char_escape(&mut self, start_line: usize) -> anyhow::Result<u32> {
+        if matches!(self.peek(), 0 | b'\n' | b'\r') {
+            anyhow::bail!("line {start_line}: unterminated character escape");
+        }
+        let esc = self.bump();
+        Ok(match esc {
+            b'n' => u32::from(b'\n'),
+            b't' => u32::from(b'\t'),
+            b'r' => u32::from(b'\r'),
+            b'0' => 0,
+            b'\\' => u32::from(b'\\'),
+            b'\'' => u32::from(b'\''),
+            b'"' => u32::from(b'"'),
+            b'`' => u32::from(b'`'),
+            b'd' => u32::from(b'$'),
+            b'x' | b'X' => {
+                let mut value = 0u32;
+                let mut digits = 0;
+                while digits < 2 && self.peek().is_ascii_hexdigit() {
+                    let digit = self.bump() as char;
+                    value = (value << 4) | digit.to_digit(16).unwrap();
+                    digits += 1;
+                }
+                if digits == 0 {
+                    anyhow::bail!("line {start_line}: expected hexadecimal digits after \\x");
+                }
+                value
+            }
+            other => {
+                let escaped = if other.is_ascii() {
+                    (other as char).to_string()
+                } else {
+                    self.pos -= 1;
+                    char::from_u32(self.lex_char_value()?)
+                        .map_or_else(|| "?".to_string(), |ch| ch.to_string())
+                };
+                anyhow::bail!("line {start_line}: unknown character escape \\{escaped}");
+            }
+        })
     }
 
     fn lex_ident(&mut self) -> Tok {
@@ -528,7 +572,7 @@ mod tests {
         assert_eq!(tokens[0].0, Tok::Int(42));
         assert_eq!(tokens[1].0, Tok::Float(3.5));
         assert_eq!(tokens[2].0, Tok::Str("a\n".to_string()));
-        assert_eq!(tokens[3].0, Tok::Char('\t'));
+        assert_eq!(tokens[3].0, Tok::Char(0x09));
     }
 
     #[test]
@@ -542,9 +586,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_multi_character_char_literal() {
-        let error = Lexer::new("'ABC'").tokenize().unwrap_err().to_string();
-        assert!(error.contains("character literal must contain exactly one character"));
+    fn packs_multi_character_constants_in_little_endian_order() {
+        let tokens = Lexer::new("'A' 'ABC' 'ABCD' 'HELLO' 'ABCDEFGH'")
+            .tokenize()
+            .unwrap();
+        assert_eq!(tokens[0].0, Tok::Char(0x41));
+        assert_eq!(tokens[1].0, Tok::Char(0x434241));
+        assert_eq!(tokens[2].0, Tok::Char(0x44434241));
+        assert_eq!(tokens[3].0, Tok::Char(0x4f4c4c4548));
+        assert_eq!(tokens[4].0, Tok::Char(0x4847464544434241));
     }
 
     #[test]
@@ -564,15 +614,65 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("unterminated character escape"));
+        assert!(Lexer::new("'ABCDEFGHI'")
+            .tokenize()
+            .unwrap_err()
+            .to_string()
+            .contains("8-character limit"));
     }
 
     #[test]
     fn tokenizes_basic_and_escaped_character_literals() {
         let tokens = Lexer::new(r#"'A' '\'' '\\' '\n'"#).tokenize().unwrap();
-        assert_eq!(tokens[0].0, Tok::Char('A'));
-        assert_eq!(tokens[1].0, Tok::Char('\''));
-        assert_eq!(tokens[2].0, Tok::Char('\\'));
-        assert_eq!(tokens[3].0, Tok::Char('\n'));
+        assert_eq!(tokens[0].0, Tok::Char(0x41));
+        assert_eq!(tokens[1].0, Tok::Char(0x27));
+        assert_eq!(tokens[2].0, Tok::Char(0x5c));
+        assert_eq!(tokens[3].0, Tok::Char(0x0a));
+    }
+
+    #[test]
+    fn escaped_characters_are_packed_as_single_bytes() {
+        let tokens = Lexer::new(r"'\nA' 'A\x42'").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Char(0x410a));
+        assert_eq!(tokens[1].0, Tok::Char(0x4241));
+    }
+
+    #[test]
+    fn supports_holyc_hex_and_extended_character_escapes() {
+        let tokens = Lexer::new(r"'\x41' '\XFF' '\`' '\d'").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Char(0x41));
+        assert_eq!(tokens[1].0, Tok::Char(0xff));
+        assert_eq!(tokens[2].0, Tok::Char(0x60));
+        assert_eq!(tokens[3].0, Tok::Char(0x24));
+    }
+
+    #[test]
+    fn rejects_invalid_escapes_and_invalid_hex_escape() {
+        for source in [r"'\q'", r"'\x'", r"'\xG'"] {
+            assert!(
+                Lexer::new(source).tokenize().is_err(),
+                "unexpectedly accepted {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn retains_unicode_single_character_values_and_packs_latin1_bytes() {
+        let tokens = Lexer::new("'é' 'éA'").tokenize().unwrap();
+        assert_eq!(tokens[0].0, Tok::Char(0xe9));
+        assert_eq!(tokens[1].0, Tok::Char(0x41e9));
+    }
+
+    #[test]
+    fn eighth_character_uses_the_signed_i64_bit_pattern_without_overflow() {
+        let tokens = Lexer::new(r"'\x41BCDEFG' '\x41BCDE\xFFG'")
+            .tokenize()
+            .unwrap();
+        assert_eq!(tokens[0].0, Tok::Char(0x47464544434241));
+        assert_eq!(tokens[1].0, Tok::Char(0x47ff4544434241));
+
+        let high_bit = Lexer::new(r"'ABCDEFG\xFF'").tokenize().unwrap();
+        assert_eq!(high_bit[0].0, Tok::Char(0xff47464544434241u64 as i64));
     }
 
     #[test]
@@ -598,7 +698,7 @@ mod tests {
     fn tokenizes_minimum_integer_magnitude_and_unicode_characters() {
         let tokens = Lexer::new("9223372036854775808 'é'").tokenize().unwrap();
         assert_eq!(tokens[0].0, Tok::IntMinMagnitude);
-        assert_eq!(tokens[1].0, Tok::Char('é'));
+        assert_eq!(tokens[1].0, Tok::Char(0xe9));
     }
 
     #[test]

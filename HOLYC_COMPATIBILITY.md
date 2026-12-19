@@ -76,7 +76,7 @@ it is safe or meaningful to emulate on a normal hosted operating system.
 
 ## Next implementation priorities (not yet implemented)
 
-1. **Language conformance:** HolyC `goto`/labels; `switch` range syntax; function-call statement shorthand; multi-character constants. Each needs parser, semantic, codegen and regression-test work.
+1. **Language conformance:** HolyC `goto`/labels; `switch` range syntax; function-call statement shorthand. Each needs parser, semantic, codegen and regression-test work.
 2. **Runtime semantics:** investigate `Spawn` and `lock` against documented HolyC behavior before designing portable thread abstractions. Avoid pretending POSIX threads are identical to TempleOS task semantics.
 3. **Compiler architecture:** introduce a verified typed intermediate representation before adding more optimization passes. Keep source locations through lowering, add pass verification, and support deterministic IR dumps.
 4. **Developer experience:** structured diagnostics, JSON build reports, LSP (diagnostics, hover, definition/references), formatter, REPL and debugger integration.
@@ -84,6 +84,25 @@ it is safe or meaningful to emulate on a normal hosted operating system.
 6. **Robustness:** parser/preprocessor fuzz targets, property tests, sanitizer CI, cross-compiler CI (GCC/Clang), reproducible builds and explicit ABI tests.
 
 These are roadmap items, not claims about the current implementation. A feature should move to the implemented list only after its semantics are specified, all required compiler stages support it, and regression tests pass.
+
+## Multi-character constants
+
+HolyCC accepts character constants up to eight characters long. It packs each
+character's low byte into an `I64`, with the first character in the
+least-significant byte (`'ABC'` is `0x434241`). This matches the packing loop
+and eight-character limit in TempleOS's
+[original lexer](https://github.com/cia-foundation/TempleOS/blob/master/TempleOSCD/Compiler/Lex.HC#L660-L684),
+which writes to `k.u8[j]` and then assigns the union to `cur_i64`.
+
+The lexer supports `\0`, `\n`, `\r`, `\t`, `\\`, `\'`, `\"`, the backtick
+escape, TempleOS's `\d` dollar escape, and one- or two-digit `\x`/`\X` escapes.
+Unknown escapes and empty or unterminated constants are diagnosed; constants
+longer than eight characters are rejected rather than truncated.
+
+Single-character constants retain HolyCC's pre-existing Unicode code-point
+behavior; multi-character constants follow the original byte packing. This is
+a narrow compatibility statement for character constants, not a claim of full
+HolyC compatibility.
 
 
 ## Portable runtime extensions in 4.0.0

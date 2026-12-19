@@ -105,7 +105,6 @@ pub enum ExprKind {
     IntLit(i64),
     FloatLit(f64),
     StrLit(String),
-    CharLit(char),
     BoolLit(bool),
     Ident(String),
     Unary(UnOp, Box<Expr>),

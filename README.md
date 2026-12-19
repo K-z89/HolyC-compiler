@@ -352,7 +352,7 @@ let c_source = holyc_compiler::compile_file_to_c(path, &include_dirs)?;
 
 holycc targets GCC/Clang-compatible C output, not a TempleOS clone.
 
-- ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, `goto`, multi-character constants (`'ABC'`), class inheritance, `switch` with `start`/`end`, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
+- ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, `goto`, class inheritance, `switch` with `start`/`end`, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
 - 🏛️ TempleOS-specific facilities (graphics routines, ring-0 execution, compile-and-run-immediately JIT shell) are out of scope
 - 🔎 The runtime uses GNU C extensions and C11 features, so strict ISO C99 compilers are not supported
 - 🔎 Type checking is **conservative**: it covers only what the AST represents reliably; the C compiler remains the final judge

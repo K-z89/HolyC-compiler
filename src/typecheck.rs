@@ -121,7 +121,7 @@ impl Checker<'_> {
     fn expr(&self, e: &Expr) -> Result<Type> {
         use ExprKind::*;
         match e {
-            IntLit(_) | CharLit(_) => Ok(Type::I64),
+            IntLit(_) => Ok(Type::I64),
             FloatLit(_) => Ok(Type::F64),
             StrLit(_) => Ok(Type::Ptr(Box::new(Type::U8))),
             BoolLit(_) => Ok(Type::Bool),
