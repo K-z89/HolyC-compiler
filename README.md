@@ -19,9 +19,9 @@
 **HolyC → C with GNU extensions → native binary. Written in 🦀 Rust. Blessed by 🔥 SSA.**
 
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-10.8.0-blueviolet?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-10.9.0-blueviolet?style=for-the-badge)](CHANGELOG.md)
 [![Backend](https://img.shields.io/badge/backend-GNU_C-00599C?style=for-the-badge&logo=c&logoColor=white)](#-how-it-works)
-[![Tests](https://img.shields.io/badge/tests-152%20passing-brightgreen?style=for-the-badge)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-166%20passing-brightgreen?style=for-the-badge)](#-testing)
 [![Tribute](https://img.shields.io/badge/in%20memory%20of-Terry%20A.%20Davis-gold?style=for-the-badge)](#-in-loving-memory-terry-a-davis)
 
 [🚀 Quick start](#-quick-start) ·
@@ -115,7 +115,7 @@ He passed away in August 2018. 🕊️
 | 🎯 **Goal** | Run HolyC on Linux/Unix, today, with no VM |
 | 🦀 **Written in** | Rust (only dependencies: `anyhow`, `clap`) |
 | 🧩 **Backend** | GNU C extensions → GCC or Clang |
-| 🧪 **Safety net** | 152 tests, differential fuzzing, golden-output examples |
+| 🧪 **Safety net** | 166 tests, differential fuzzing, golden-output examples |
 | 🚫 **Not** | A TempleOS emulator, ring-0 runtime or JIT (see [Limitations](#-limitations)) |
 
 ### 🏗️ How it works
@@ -370,6 +370,8 @@ let c_source = holyc_compiler::compile_file_to_c(path, &include_dirs)?;
 holycc targets GCC/Clang-compatible C output, not a TempleOS clone.
 
 - ❌ Not supported: class inheritance, `lock`, inline `asm {}`
+- 🫧 **New in 10.9.0: `holycc editor`** — a Liquid Glass web editor **embedded in the compiler binary itself** (compiler + editor in one home, like Terry intended ✝️). Syntax highlighting, autocomplete + snippets, multi-tab buffers, 5 themes, find/replace, examples gallery, live diagnostics from the real pipeline, and a ▶ Run button that compiles and executes your HolyC through holycc itself. Localhost-only, zero extra dependencies.
+
 - ✅ New in 10.8.0: `try`/`catch`/`throw` (the thrown value is `except_argv`, an `I64`, inside `catch`; bare `throw;` rethrows; an uncaught throw prints the value and exits nonzero), `Spawn(Func, arg)` / `Spawn(&Func, arg)` on a new thread with `Wait(handle)` to join, paren-less calls (`Foo;`), macro stringification (`#param`) and token pasting (`a##b`), and an interactive shell via `holycc repl`
 - ⚠️ Exceptions lower to `setjmp`/`longjmp`: a non-`volatile` local modified inside `try` and read in `catch` may hold a stale value — pass data through `except_argv`, globals or the heap. `Spawn` targets take at most one `I64`-sized argument
 - ✅ Supported with limits: `goto` and labels; `switch` ranges (`start...end`, up to 10,000 values); multi-character constants (up to 8 characters)

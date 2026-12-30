@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="midnight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>holycc editor ✝️</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --radius: 22px;
+    --font-code: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --code-size: 14px;
+    --line-h: 1.55;
+  }
+  [data-theme="midnight"] {
+    --bg1:#000000; --bg2:#0a0a12; --bg3:#14101f;
+    --blob1:#b8860b; --blob2:#0a84ff; --blob3:#5e5ce6;
+    --glass:rgba(255,255,255,.08); --glass-strong:rgba(20,18,32,.72);
+    --border:rgba(255,215,130,.28); --text:#f5efe0; --muted:#a89f8d;
+    --accent:#ffd60a; --accent2:#64d2ff; --on-accent:#1a1400;
+    --tok-kw:#ff9f0a; --tok-type:#64d2ff; --tok-str:#ffd60a; --tok-num:#ff6482;
+    --tok-com:#8e8ea3; --tok-fn:#bf5af2; --tok-pre:#30d158; --tok-char:#ff9f0a;
+    --cur-line:rgba(255,214,10,.07); --sel:rgba(100,210,255,.28);
+    --err:#ff453a; --ok:#30d158;
+  }
+  [data-theme="indigo"] {
+    --bg1:#0b0620; --bg2:#1b0f4b; --bg3:#12082e;
+    --blob1:#5e5ce6; --blob2:#bf5af2; --blob3:#0a84ff;
+    --glass:rgba(255,255,255,.10); --glass-strong:rgba(24,14,56,.74);
+    --border:rgba(255,255,255,.26); --text:#f2efff; --muted:#b3a8d9;
+    --accent:#8e8bff; --accent2:#64d2ff; --on-accent:#0b0620;
+    --tok-kw:#bf5af2; --tok-type:#64d2ff; --tok-str:#ffd60a; --tok-num:#ff6482;
+    --tok-com:#8f86b8; --tok-fn:#64d2ff; --tok-pre:#30d158; --tok-char:#ff9f0a;
+    --cur-line:rgba(142,139,255,.10); --sel:rgba(142,139,255,.34);
+    --err:#ff453a; --ok:#30d158;
+  }
+  [data-theme="petroleum"] {
+    --bg1:#02181c; --bg2:#06333b; --bg3:#04222a;
+    --blob1:#0e7c86; --blob2:#64d2ff; --blob3:#30d158;
+    --glass:rgba(255,255,255,.09); --glass-strong:rgba(4,34,42,.74);
+    --border:rgba(255,255,255,.24); --text:#eafffb; --muted:#93b8b5;
+    --accent:#2dd4bf; --accent2:#64d2ff; --on-accent:#02181c;
+    --tok-kw:#2dd4bf; --tok-type:#64d2ff; --tok-str:#ffd60a; --tok-num:#ff9f0a;
+    --tok-com:#7fa3a0; --tok-fn:#bf5af2; --tok-pre:#30d158; --tok-char:#ff6482;
+    --cur-line:rgba(45,212,191,.09); --sel:rgba(45,212,191,.30);
+    --err:#ff453a; --ok:#30d158;
+  }
+  [data-theme="cream"] {
+    --bg1:#fff8ec; --bg2:#f7ead2; --bg3:#fff3e0;
+    --blob1:#ffd9a0; --blob2:#ffb4a2; --blob3:#e8d8b0;
+    --glass:rgba(255,255,255,.45); --glass-strong:rgba(255,250,238,.82);
+    --border:rgba(176,125,79,.35); --text:#3d2c17; --muted:#8a7355;
+    --accent:#b07d4f; --accent2:#0e7c86; --on-accent:#fff8ec;
+    --tok-kw:#b3541e; --tok-type:#0e7c86; --tok-str:#8a6d00; --tok-num:#c2185b;
+    --tok-com:#a08b6d; --tok-fn:#6a3fb5; --tok-pre:#2e7d32; --tok-char:#b3541e;
+    --cur-line:rgba(176,125,79,.10); --sel:rgba(176,125,79,.28);
+    --err:#d32f2f; --ok:#2e7d32;
+  }
+  [data-theme="rose"] {
+    --bg1:#1c0510; --bg2:#3b0a1e; --bg3:#24061a;
+    --blob1:#ff375f; --blob2:#ff6482; --blob3:#bf5af2;
+    --glass:rgba(255,255,255,.09); --glass-strong:rgba(40,8,26,.74);
+    --border:rgba(255,255,255,.24); --text:#fff0f4; --muted:#c79aab;
+    --accent:#ff6482; --accent2:#ffd60a; --on-accent:#1c0510;
+    --tok-kw:#ff6482; --tok-type:#64d2ff; --tok-str:#ffd60a; --tok-num:#ff9f0a;
+    --tok-com:#a37f8f; --tok-fn:#bf5af2; --tok-pre:#30d158; --tok-char:#ffd60a;
+    --cur-line:rgba(255,100,130,.09); --sel:rgba(255,100,130,.30);
+    --err:#ff453a; --ok:#30d158;
+  }
+  html, body { height: 100%; }
+  body {
+    font-family: var(--font-ui); color: var(--text); overflow: hidden;
+    background: linear-gradient(135deg, var(--bg1), var(--bg2) 55%, var(--bg3));
+    transition: background .6s ease;
+  }
+  .blobs { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .55; }
+  .blob:nth-child(1){ width:55vmax;height:55vmax;background:var(--blob1);top:-18vmax;left:-12vmax;animation:drift1 24s ease-in-out infinite alternate; }
+  .blob:nth-child(2){ width:48vmax;height:48vmax;background:var(--blob2);bottom:-20vmax;right:-10vmax;animation:drift2 28s ease-in-out infinite alternate; }
+  .blob:nth-child(3){ width:36vmax;height:36vmax;background:var(--blob3);top:38%;left:55%;animation:drift3 32s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(9vmax, 6vmax) scale(1.15); } }
+  @keyframes drift2 { to { transform: translate(-8vmax, -7vmax) scale(1.1); } }
+  @keyframes drift3 { to { transform: translate(-6vmax, 5vmax) scale(.9); } }
+
+  .glass {
+    background: linear-gradient(135deg, var(--glass), rgba(255,255,255,.02));
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 18px 44px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  #app { position: relative; height: 100dvh; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+
+  /* ---------- toolbar ---------- */
+  #toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 800; letter-spacing: -.4px; font-size: 17px; padding: 0 6px; white-space: nowrap; }
+  .brand .temple { font-size: 22px; filter: drop-shadow(0 2px 8px rgba(255,214,10,.55)); }
+  .brand small { font-weight: 600; color: var(--muted); font-size: 12px; letter-spacing: 0; }
+  .spacer { flex: 1; }
+  button, select {
+    font-family: var(--font-ui); font-size: 13px; font-weight: 600; color: var(--text);
+    background: var(--glass); border: 1px solid var(--border); border-radius: 999px;
+    padding: 7px 13px; cursor: pointer; white-space: nowrap;
+    transition: transform .18s cubic-bezier(.34,1.56,.64,1), background .2s, box-shadow .2s;
+  }
+  button:hover, select:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.4); }
+  button:active { transform: scale(.96); }
+  button:disabled { opacity: .5; cursor: wait; transform: none; }
+  button.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--on-accent); border-color: transparent; }
+  button.toggled { background: var(--accent); color: var(--on-accent); }
+  select { appearance: none; -webkit-appearance: none; }
+  select option { color: #111; }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+
+  /* ---------- tabs ---------- */
+  #tabbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; }
+  #tabbar::-webkit-scrollbar { display: none; }
+  .tab {
+    display: flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid transparent; cursor: pointer; font-size: 13px; font-weight: 600;
+    color: var(--muted); white-space: nowrap; user-select: none;
+    transition: all .2s cubic-bezier(.34,1.56,.64,1);
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); background: var(--glass); border-color: var(--border); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+  .tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: none; }
+  .tab.dirty .dot { display: block; }
+  .tab .close { opacity: .55; font-size: 14px; line-height: 1; padding: 1px 3px; border-radius: 50%; }
+  .tab .close:hover { opacity: 1; background: var(--glass); }
+  #add-tab { padding: 5px 11px; }
+
+  /* ---------- editor ---------- */
+  #main { flex: 1; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  #editor-pane { flex: 1; display: flex; min-height: 140px; overflow: hidden; position: relative; }
+  #gutter {
+    flex: 0 0 auto; padding: 16px 10px 16px 14px; text-align: right; overflow: hidden;
+    font-family: var(--font-code); font-size: var(--code-size); line-height: var(--line-h);
+    color: var(--muted); user-select: none; border-right: 1px solid var(--border);
+    background: rgba(0,0,0,.08); min-width: 52px;
+  }
+  #gutter .ln { position: relative; }
+  #gutter .ln.cur { color: var(--accent); font-weight: 700; }
+  #gutter .ln.err { color: var(--err); font-weight: 700; }
+  #gutter .ln.err::after { content: "●"; position: absolute; right: -9px; font-size: 8px; top: 3px; color: var(--err); }
+  #code-wrap { flex: 1; position: relative; overflow: hidden; }
+  #highlight, #code {
+    position: absolute; inset: 0; padding: 16px 18px; margin: 0;
+    font-family: var(--font-code); font-size: var(--code-size); line-height: var(--line-h);
+    tab-size: 2; white-space: pre; word-wrap: normal;
+  }
+  body.wrap #highlight, body.wrap #code { white-space: pre-wrap; word-break: break-all; }
+  #highlight { overflow: hidden; pointer-events: none; color: var(--text); }
+  #highlight .curline { background: var(--cur-line); display: inline-block; width: 100%; border-radius: 4px; }
+  #code {
+    background: transparent; border: 0; outline: 0; resize: none; overflow: auto;
+    color: transparent; caret-color: var(--accent);
+  }
+  #code::selection { background: var(--sel); }
+  .tok-kw { color: var(--tok-kw); font-weight: 700; }
+  .tok-type { color: var(--tok-type); font-weight: 600; }
+  .tok-str { color: var(--tok-str); }
+  .tok-char { color: var(--tok-char); }
+  .tok-num { color: var(--tok-num); }
+  .tok-com { color: var(--tok-com); font-style: italic; }
+  .tok-fn { color: var(--tok-fn); }
+  .tok-pre { color: var(--tok-pre); font-weight: 600; }
+  .bracket-match { background: var(--sel); border-radius: 3px; outline: 1px solid var(--accent2); }
+
+  /* ---------- autocomplete ---------- */
+  #ac {
+    position: absolute; z-index: 40; min-width: 230px; max-height: 280px; overflow-y: auto;
+    background: var(--glass-strong); border-radius: 16px; padding: 5px; display: none;
+  }
+  #ac.open { display: block; animation: pop .16s cubic-bezier(.34,1.56,.64,1); }
+  @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
+  .ac-item { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: 10px; cursor: pointer; font-size: 13px; }
+  .ac-item .kind { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--accent2); min-width: 52px; }
+  .ac-item .label { font-family: var(--font-code); font-weight: 600; }
+  .ac-item .hint { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-item.sel { background: var(--glass); outline: 1px solid var(--border); }
+
+  /* ---------- find bar ---------- */
+  #findbar { display: none; align-items: center; gap: 7px; padding: 8px 12px; flex-wrap: wrap; }
+  #findbar.open { display: flex; animation: pop .16s cubic-bezier(.34,1.56,.64,1); }
+  #findbar input {
+    font-family: var(--font-code); font-size: 13px; color: var(--text);
+    background: var(--glass); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; outline: 0;
+  }
+  #findbar input:focus { border-color: var(--accent2); }
+  #find-count { color: var(--muted); font-size: 12px; min-width: 52px; }
+
+  /* ---------- console ---------- */
+  #console-pane { flex: 0 0 190px; display: flex; flex-direction: column; overflow: hidden; }
+  #console-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+  .ctab { padding: 5px 12px; font-size: 12px; }
+  .ctab.active { background: var(--accent); color: var(--on-accent); }
+  #console-meta { margin-left: auto; color: var(--muted); font-size: 12px; font-family: var(--font-code); }
+  #console-body { flex: 1; overflow: auto; padding: 12px 16px; font-family: var(--font-code); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+  #console-body .stderr { color: var(--err); }
+  #console-body .meta-line { color: var(--muted); }
+  #console-body .ok-line { color: var(--ok); }
+  .diag { display: flex; gap: 10px; padding: 6px 9px; border-radius: 10px; cursor: pointer; font-family: var(--font-code); font-size: 13px; }
+  .diag:hover { background: var(--glass); }
+  .diag .pos { color: var(--err); font-weight: 700; white-space: nowrap; }
+
+  /* ---------- status bar ---------- */
+  #statusbar { display: flex; align-items: center; gap: 14px; padding: 7px 16px; border-radius: 999px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  #conn-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  #conn-dot.on { background: var(--ok); box-shadow: 0 0 9px var(--ok); }
+  #conn-dot.off { background: var(--err); box-shadow: 0 0 9px var(--err); }
+  #statusbar b { color: var(--text); font-family: var(--font-code); font-weight: 600; }
+
+  /* ---------- modal / toast ---------- */
+  #modal-back { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  #modal-back.open { display: flex; }
+  #modal { width: min(520px, 92vw); max-height: 84dvh; overflow: auto; padding: 24px 26px; background: var(--glass-strong); animation: pop .22s cubic-bezier(.34,1.56,.64,1); }
+  #modal h2 { font-size: 20px; letter-spacing: -.4px; margin-bottom: 14px; }
+  #modal table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  #modal td { padding: 6px 4px; border-bottom: 1px solid var(--border); }
+  #modal td:first-child { font-family: var(--font-code); font-weight: 700; white-space: nowrap; width: 170px; color: var(--accent2); }
+  #toast {
+    position: fixed; bottom: 64px; left: 50%; transform: translate(-50%, 16px); z-index: 70;
+    padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: var(--glass-strong); opacity: 0; pointer-events: none; transition: all .3s cubic-bezier(.34,1.56,.64,1);
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  @media (max-width: 820px) {
+    #app { padding: 8px; gap: 8px; }
+    .brand small, .hide-narrow { display: none; }
+    #console-pane { flex-basis: 150px; }
+    button, select { padding: 6px 10px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="blobs"><div class="blob"></div><div class="blob"></div><div class="blob"></div></div>
+<div id="app">
+  <header id="toolbar" class="glass">
+    <div class="brand"><span class="temple">🛕</span> holycc <small>editor</small></div>
+    <button id="btn-run" class="primary" title="Compile & run (Ctrl+Enter)">▶ Run</button>
+    <button id="btn-check" title="Type-check (Ctrl+Shift+B)">✓ Check</button>
+    <select id="examples" title="Open an example"><option value="">📚 Examples…</option></select>
+    <div class="sep hide-narrow"></div>
+    <button id="btn-import" title="Import a .HC file">⬆ Import</button>
+    <button id="btn-export" title="Download current buffer (Ctrl+S)">⬇ Export</button>
+    <button id="btn-copy" title="Copy code">⧉ Copy</button>
+    <button id="btn-find" title="Find & replace (Ctrl+F)">🔍</button>
+    <div class="spacer"></div>
+    <button id="btn-font-dec" title="Smaller font">A−</button>
+    <button id="btn-font-inc" title="Bigger font">A+</button>
+    <button id="btn-wrap" title="Toggle word wrap">↵ Wrap</button>
+    <select id="theme" title="Theme">
+      <option value="midnight">🌑 Midnight</option>
+      <option value="indigo">🟣 Indigo</option>
+      <option value="petroleum">🩵 Petroleum</option>
+      <option value="cream">🍦 Cream</option>
+      <option value="rose">🌹 Rose</option>
+    </select>
+    <button id="btn-help" title="Keyboard shortcuts">?</button>
+    <input type="file" id="file-input" accept=".HC,.hc,.txt" hidden>
+  </header>
+
+  <nav id="tabbar" class="glass"></nav>
+
+  <div id="findbar" class="glass">
+    <input id="find-input" placeholder="Find" size="20">
+    <input id="replace-input" placeholder="Replace with" size="20">
+    <button id="find-prev">↑ Prev</button>
+    <button id="find-next">↓ Next</button>
+    <button id="replace-one">Replace</button>
+    <button id="replace-all">Replace all</button>
+    <span id="find-count"></span>
+    <button id="find-close">✕</button>
+  </div>
+
+  <main id="main">
+    <section id="editor-pane" class="glass">
+      <div id="gutter"></div>
+      <div id="code-wrap">
+        <pre id="highlight" aria-hidden="true"><code id="highlight-code"></code></pre>
+        <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"
+                  aria-label="HolyC source code"></textarea>
+        <div id="ac" class="glass" role="listbox"></div>
+      </div>
+    </section>
+
+    <section id="console-pane" class="glass">
+      <div id="console-head">
+        <button class="ctab active" id="ctab-output">🖥 Output</button>
+        <button class="ctab" id="ctab-problems">⚠ Problems <span id="problems-count"></span></button>
+        <button id="btn-clear-console" title="Clear output">Clear</button>
+        <span id="console-meta"></span>
+      </div>
+      <div id="console-body"><span class="meta-line">✝️ Welcome to the holycc editor. Press ▶ Run (Ctrl+Enter) to compile &amp; run.</span></div>
+    </section>
+  </main>
+
+  <footer id="statusbar" class="glass">
+    <span><span id="conn-dot"></span> <span id="conn-label">connecting…</span></span>
+    <span>Ln <b id="st-line">1</b>, Col <b id="st-col">1</b></span>
+    <span><b id="st-chars">0</b> chars</span>
+    <span class="hide-narrow">HolyC</span>
+    <span class="spacer"></span>
+    <span id="st-theme"></span>
+    <span id="st-version"></span>
+  </footer>
+</div>
+
+<div id="modal-back">
+  <div id="modal" class="glass">
+    <h2>⌨️ Keyboard shortcuts</h2>
+    <table>
+      <tr><td>Ctrl+Enter</td><td>Compile &amp; run</td></tr>
+      <tr><td>Ctrl+Shift+B</td><td>Check (diagnostics)</td></tr>
+      <tr><td>Ctrl+S</td><td>Export / download buffer</td></tr>
+      <tr><td>Ctrl+F / Ctrl+H</td><td>Find &amp; replace</td></tr>
+      <tr><td>Ctrl+G</td><td>Go to line</td></tr>
+      <tr><td>Ctrl+Space</td><td>Autocomplete</td></tr>
+      <tr><td>↑ ↓ Enter / Tab</td><td>Pick completion</td></tr>
+      <tr><td>Esc</td><td>Close popup / find bar / dialog</td></tr>
+      <tr><td>Tab / Shift+Tab</td><td>Indent / dedent</td></tr>
+      <tr><td>Double-click tab</td><td>Rename buffer</td></tr>
+    </table>
+    <p style="margin-top:14px;color:var(--muted);font-size:13px">
+      Snippets: type <b>fn</b>, <b>for</b>, <b>try</b>, <b>class</b> or <b>main</b> and accept the completion. 🕊️
+    </p>
+    <button id="modal-close" class="primary" style="margin-top:16px">Done</button>
+  </div>
+</div>
+<div id="toast" class="glass"></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const codeEl = $("code"), hlEl = $("highlight"), hlCode = $("highlight-code"),
+      gutterEl = $("gutter"), acEl = $("ac");
+
+const DEFAULT_SOURCE = `// 🛕 Welcome to holycc — HolyC for the modern world ✝️
+// Press ▶ Run (Ctrl+Enter). Type "fn", "for" or "try" for snippets!
+
+U0 Greet(U8 *name)
+{
+  Print("Hello, %s!\\n", name);
+}
+
+I32 Fib(I32 n)
+{
+  if (n < 2)
+    return n;
+  return Fib(n - 1) + Fib(n - 2);
+}
+
+I32 main()
+{
+  I64 i;
+  Greet("world");
+  for (i = 0; i < 10; i++)
+    Print("Fib(%lld) = %d\\n", i, Fib(i));
+
+  try {
+    throw('Blessed');
+  } catch {
+    Print("caught %lld — except_argv works! 🕊️\\n", except_argv == 'Blessed');
+  }
+  return 0;
+}
+`;
+
+const FALLBACK_EXAMPLES = [
+  { name: "hello", source: DEFAULT_SOURCE },
+  { name: "exceptions", source: `// TempleOS-style exceptions: try/catch/throw with except_argv.
+U0 Risky(I64 n)
+{
+  if (n < 0)
+    throw('NegArg');
+  "risky ok %lld\\n", n;
+}
+
+I32 main()
+{
+  try {
+    Risky(-1);
+  } catch {
+    "caught! except_argv == 'NegArg' is %lld\\n", except_argv == 'NegArg';
+  }
+  "done\\n";
+  return 0;
+}
+` },
+];
+
+const KEYWORDS = ["if","else","while","for","do","switch","case","default","break",
+  "continue","return","goto","try","catch","throw","class","union","sizeof",
+  "static","extern","public","asm","lock","reg","noreg","interrupt","haserrcode"];
+const TYPES = ["U0","I8","U8","I16","U16","I32","U32","I64","U64","F64","Bool"];
+const RUNTIME_FNS = [
+  ["Print","Print(fmt, ...) — formatted output"],["MAlloc","MAlloc(size)"],
+  ["Free","Free(ptr)"],["StrLen","StrLen(str)"],["StrCpy","StrCpy(dst, src)"],
+  ["StrCmp","StrCmp(a, b)"],["MemSet","MemSet(ptr, val, size)"],
+  ["MemCpy","MemCpy(dst, src, size)"],["Spawn","Spawn(Func, arg) — new thread"],
+  ["Wait","Wait(handle) — join thread"],["Sleep","Sleep(ms)"],
+  ["GetChar","GetChar()"],["PutChar","PutChar(ch)"],["Exit","Exit(code)"],
+  ["Abs","Abs(x)"],["Sqrt","Sqrt(x)"],["Sin","Sin(x)"],["Cos","Cos(x)"],
+  ["Rand","Rand()"],["except_argv","thrown value inside catch"],
+];
+const SNIPPETS = [
+  ["fn","function", "U0 Name()\n{\n  \n}\n", 7],
+  ["main","main function", "I32 main()\n{\n  \n  return 0;\n}\n", 13],
+  ["for","for loop", "for (i = 0; i < 10; i++)\n{\n  \n}\n", 27],
+  ["while","while loop", "while ()\n{\n  \n}\n", 7],
+  ["if","if block", "if ()\n{\n  \n}\n", 4],
+  ["try","try/catch", "try {\n  \n} catch {\n  Print(\"caught %lld\\n\", except_argv);\n}\n", 8],
+  ["class","class", "class Name\n{\n  I64 field;\n};\n", 11],
+  ["spawn","Spawn thread", "I64 h = Spawn(Worker, 0);\nWait(h);\n", 16],
+  ["print","Print", "Print(\"%lld\\n\", );\n", 16],
+];
+
+/* ---------------- state ---------------- */
+const LS_KEY = "holycc-editor-v1";
+let state = loadState();
+let diagnostics = [];
+let acItems = [], acIndex = 0, acWordStart = 0;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && Array.isArray(s.tabs) && s.tabs.length) return s;
+    }
+  } catch (e) { /* fresh start */ }
+  return {
+    tabs: [{ name: "hello.HC", source: DEFAULT_SOURCE, saved: DEFAULT_SOURCE }],
+    active: 0, theme: "midnight", fontSize: 14, wrap: false,
+  };
+}
+let saveTimer = null;
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
+  }, 250);
+}
+const tab = () => state.tabs[state.active];
+
+/* ---------------- syntax highlighting ---------------- */
+const TOKEN_RE = new RegExp([
+  "(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*)",                       // 1 comment
+  "(\"(?:\\\\.|[^\"\\\\])*\")",                                 // 2 string
+  "('(?:\\\\.|[^'\\\\]){1,8}')",                               // 3 char / multi-char
+  "(^[ \\t]*#[a-zA-Z]+[^\\n]*)",                               // 4 preprocessor
+  "\\b(0[xX][0-9a-fA-F]+|\\d+\\.\\d+|\\d+)\\b",                 // 5 number
+  "\\b(" + TYPES.join("|") + ")\\b",                           // 6 type
+  "\\b(" + KEYWORDS.join("|") + "|Spawn|Wait)\\b",             // 7 keyword
+  "\\b([A-Za-z_]\\w*)(?=\\s*\\()",                             // 8 function call
+].join("|"), "gm");
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function highlight(src, cursor) {
+  // bracket matching: find partner of bracket at/before cursor
+  let matchA = -1, matchB = -1;
+  const pairs = { "(": ")", "[": "]", "{": "}", ")": "(", "]": "[", "}": "{" };
+  for (const pos of [cursor - 1, cursor]) {
+    if (pos < 0 || pos >= src.length || !pairs[src[pos]]) continue;
+    const open = "([{".includes(src[pos]);
+    const target = pairs[src[pos]];
+    let depth = 0;
+    for (let i = pos; open ? i < src.length : i >= 0; i += open ? 1 : -1) {
+      if (src[i] === src[pos]) depth++;
+      else if (src[i] === target && --depth === 0) { matchA = pos; matchB = i; break; }
+    }
+    if (matchA >= 0) break;
+  }
+  const wrapBracket = (text, offset) => {
+    if (matchA < 0) return escapeHtml(text);
+    let out = "";
+    for (let i = 0; i < text.length; i++) {
+      const ch = escapeHtml(text[i]);
+      out += (offset + i === matchA || offset + i === matchB)
+        ? '<span class="bracket-match">' + ch + "</span>" : ch;
+    }
+    return out;
+  };
+  let html = "", last = 0, m;
+  TOKEN_RE.lastIndex = 0;
+  while ((m = TOKEN_RE.exec(src)) !== null) {
+    html += wrapBracket(src.slice(last, m.index), last);
+    const cls = m[1] ? "tok-com" : m[2] ? "tok-str" : m[3] ? "tok-char"
+      : m[4] ? "tok-pre" : m[5] ? "tok-num" : m[6] ? "tok-type"
+      : m[7] ? "tok-kw" : "tok-fn";
+    html += '<span class="' + cls + '">' + escapeHtml(m[0]) + "</span>";
+    last = m.index + m[0].length;
+    if (m[0].length === 0) TOKEN_RE.lastIndex++;
+  }
+  html += wrapBracket(src.slice(last), last);
+  // current-line highlight: wrap the cursor's line
+  const upto = src.slice(0, cursor);
+  const lineStart = upto.lastIndexOf("\n") + 1;
+  const lineNo = upto.split("\n").length - 1;
+  const lines = html.split("\n");
+  if (lines[lineNo] !== undefined)
+    lines[lineNo] = '<span class="curline">' + (lines[lineNo] || " ") + "</span>";
+  return lines.join("\n") + "\n ";
+}
+
+function renderEditor() {
+  const src = codeEl.value;
+  const cursor = codeEl.selectionStart;
+  hlCode.innerHTML = highlight(src, cursor);
+  syncScroll();
+  // gutter
+  const lineCount = src.split("\n").length;
+  const curLine = src.slice(0, cursor).split("\n").length;
+  const errLines = new Set(diagnostics.map((d) => d.line));
+  let g = "";
+  for (let i = 1; i <= lineCount; i++) {
+    const cls = "ln" + (i === curLine ? " cur" : "") + (errLines.has(i) ? " err" : "");
+    g += '<div class="' + cls + '">' + i + "</div>";
+  }
+  gutterEl.innerHTML = g;
+  gutterEl.scrollTop = codeEl.scrollTop;
+  // status bar
+  const before = src.slice(0, cursor);
+  $("st-line").textContent = curLine;
+  $("st-col").textContent = cursor - before.lastIndexOf("\n");
+  $("st-chars").textContent = src.length;
+}
+function syncScroll() {
+  hlEl.scrollTop = codeEl.scrollTop;
+  hlEl.scrollLeft = codeEl.scrollLeft;
+  gutterEl.scrollTop = codeEl.scrollTop;
+}
+codeEl.addEventListener("scroll", syncScroll);
+["keyup", "click", "select"].forEach((ev) =>
+  codeEl.addEventListener(ev, () => renderEditor()));
+
+/* ---------------- tabs ---------------- */
+function renderTabs() {
+  const bar = $("tabbar");
+  bar.innerHTML = "";
+  state.tabs.forEach((t, i) => {
+    const el = document.createElement("div");
+    el.className = "tab" + (i === state.active ? " active" : "")
+      + (t.source !== t.saved ? " dirty" : "");
+    el.innerHTML = '<span class="dot"></span><span></span><span class="close" title="Close">✕</span>';
+    el.children[1].textContent = t.name;
+    el.addEventListener("click", (e) => {
+      if (e.target.classList.contains("close")) closeTab(i);
+      else switchTab(i);
+    });
+    el.addEventListener("dblclick", () => {
+      const name = prompt("Rename buffer:", t.name);
+      if (name && name.trim()) { t.name = name.trim(); renderTabs(); persist(); }
+    });
+    bar.appendChild(el);
+  });
+  const add = document.createElement("button");
+  add.id = "add-tab"; add.textContent = "+"; add.title = "New buffer";
+  add.addEventListener("click", () => newTab());
+  bar.appendChild(add);
+}
+function switchTab(i) {
+  tab().source = codeEl.value;
+  state.active = i;
+  codeEl.value = tab().source;
+  diagnostics = [];
+  renderTabs(); renderEditor(); renderProblems(); persist();
+  codeEl.focus();
+}
+function newTab(name, source) {
+  tab().source = codeEl.value;
+  const n = name || ("untitled" + (state.tabs.length + 1) + ".HC");
+  const src = source !== undefined ? source
+    : "// ✝️ " + n + "\n\nI32 main()\n{\n  Print(\"Hello from holycc!\\n\");\n  return 0;\n}\n";
+  state.tabs.push({ name: n, source: src, saved: src });
+  switchTab(state.tabs.length - 1);
+}
+function closeTab(i) {
+  if (state.tabs.length === 1) { toast("Keep at least one buffer 🛕"); return; }
+  state.tabs.splice(i, 1);
+  if (state.active >= state.tabs.length) state.active = state.tabs.length - 1;
+  codeEl.value = tab().source;
+  diagnostics = [];
+  renderTabs(); renderEditor(); renderProblems(); persist();
+}
+
+/* ---------------- toast ---------------- */
+let toastTimer = null;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+}
+</script>
+<script>
+"use strict";
+/* ---------------- autocomplete ---------------- */
+function bufferSymbols() {
+  const src = codeEl.value, out = [];
+  const seen = new Set();
+  const add = (name, kind) => {
+    if (name && !seen.has(name)) { seen.add(name); out.push([name, kind, "in this buffer"]); }
+  };
+  for (const m of src.matchAll(/^\s*(?:U0|I8|U8|I16|U16|I32|U32|I64|U64|F64|Bool)\s+\*?\s*([A-Za-z_]\w*)\s*\(/gm)) add(m[1], "func");
+  for (const m of src.matchAll(/\bclass\s+([A-Za-z_]\w*)/g)) add(m[1], "class");
+  for (const m of src.matchAll(/^(?:U0|I8|U8|I16|U16|I32|U32|I64|U64|F64|Bool)\s+\*?\s*([A-Za-z_]\w*)\s*(?:=|;|\[)/gm)) add(m[1], "global");
+  return out;
+}
+function completionPool() {
+  const pool = [];
+  for (const [label, hint, text, cursorBack] of SNIPPETS)
+    pool.push({ label, kind: "snippet", hint, insert: text, cursorBack });
+  for (const k of KEYWORDS) pool.push({ label: k, kind: "keyword", hint: "", insert: k });
+  for (const t of TYPES) pool.push({ label: t, kind: "type", hint: "", insert: t });
+  for (const [name, hint] of RUNTIME_FNS) pool.push({ label: name, kind: "runtime", hint, insert: name });
+  for (const [name, kind, hint] of bufferSymbols()) pool.push({ label: name, kind, hint, insert: name });
+  return pool;
+}
+function currentWord() {
+  const pos = codeEl.selectionStart;
+  const before = codeEl.value.slice(0, pos);
+  const m = before.match(/[A-Za-z_]\w*$/);
+  return m ? { word: m[0], start: pos - m[0].length } : { word: "", start: pos };
+}
+function openAutocomplete(force) {
+  const { word, start } = currentWord();
+  if (!force && word.length < 2) return closeAutocomplete();
+  const lower = word.toLowerCase();
+  acItems = completionPool()
+    .filter((it) => it.label.toLowerCase().startsWith(lower) && it.label !== word)
+    .slice(0, 12);
+  if (!acItems.length) return closeAutocomplete();
+  acWordStart = start;
+  acIndex = 0;
+  renderAutocomplete();
+  // position near caret (approximate with line/col metrics)
+  const before = codeEl.value.slice(0, codeEl.selectionStart);
+  const lines = before.split("\n");
+  const lineH = state.fontSize * 1.55;
+  const charW = state.fontSize * 0.602;
+  const wrap = $("code-wrap").getBoundingClientRect();
+  let x = 18 + (lines[lines.length - 1].length) * charW - codeEl.scrollLeft;
+  let y = 16 + lines.length * lineH - codeEl.scrollTop;
+  x = Math.max(4, Math.min(x, wrap.width - 250));
+  y = Math.max(4, Math.min(y, wrap.height - 120));
+  acEl.style.left = x + "px";
+  acEl.style.top = y + "px";
+  acEl.classList.add("open");
+}
+function renderAutocomplete() {
+  acEl.innerHTML = "";
+  acItems.forEach((it, i) => {
+    const el = document.createElement("div");
+    el.className = "ac-item" + (i === acIndex ? " sel" : "");
+    el.setAttribute("role", "option");
+    el.innerHTML = '<span class="kind"></span><span class="label"></span><span class="hint"></span>';
+    el.children[0].textContent = it.kind;
+    el.children[1].textContent = it.label;
+    el.children[2].textContent = it.hint || "";
+    el.addEventListener("mousedown", (e) => { e.preventDefault(); acceptAutocomplete(i); });
+    acEl.appendChild(el);
+  });
+  const sel = acEl.children[acIndex];
+  if (sel) sel.scrollIntoView({ block: "nearest" });
+}
+function closeAutocomplete() { acEl.classList.remove("open"); acItems = []; }
+const acOpen = () => acEl.classList.contains("open");
+function acceptAutocomplete(i) {
+  const it = acItems[i !== undefined ? i : acIndex];
+  if (!it) return;
+  const pos = codeEl.selectionStart;
+  const src = codeEl.value;
+  codeEl.value = src.slice(0, acWordStart) + it.insert + src.slice(pos);
+  let caret = acWordStart + it.insert.length;
+  if (it.kind === "snippet") {
+    // cursorBack counts from the end of the inserted text when the
+    // snippet has an obvious hole; otherwise land after insertion.
+    const hole = it.insert.indexOf("  \n");
+    caret = hole >= 0 ? acWordStart + hole + 2
+      : acWordStart + Math.min(it.cursorBack || it.insert.length, it.insert.length);
+    if (it.label === "fn") caret = acWordStart + 3;
+    if (it.label === "class") caret = acWordStart + 6;
+    if (it.label === "print") caret = acWordStart + 16;
+    if (it.label === "while" || it.label === "if") caret = acWordStart + it.label.length + 2;
+  }
+  codeEl.selectionStart = codeEl.selectionEnd = caret;
+  closeAutocomplete();
+  onEdit();
+  codeEl.focus();
+}
+
+/* ---------------- editing behavior ---------------- */
+const AUTO_CLOSE = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+let checkTimer = null;
+function onEdit() {
+  tab().source = codeEl.value;
+  renderTabs(); renderEditor(); persist();
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(() => runCheck(true), 800);
+}
+codeEl.addEventListener("input", (e) => {
+  onEdit();
+  if (e.inputType === "insertText" && /[A-Za-z_]/.test(e.data || ""))
+    openAutocomplete(false);
+  else if (!acOpen()) { /* keep closed */ }
+  else openAutocomplete(false);
+});
+codeEl.addEventListener("keydown", (e) => {
+  if (acOpen()) {
+    if (e.key === "ArrowDown") { e.preventDefault(); acIndex = (acIndex + 1) % acItems.length; return renderAutocomplete(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); acIndex = (acIndex - 1 + acItems.length) % acItems.length; return renderAutocomplete(); }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return acceptAutocomplete(); }
+    if (e.key === "Escape") { e.preventDefault(); return closeAutocomplete(); }
+  }
+  const pos = codeEl.selectionStart, end = codeEl.selectionEnd, src = codeEl.value;
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const lineStart = src.lastIndexOf("\n", pos - 1) + 1;
+    if (e.shiftKey) {
+      const seg = src.slice(lineStart, end);
+      const dedented = seg.replace(/^ {1,2}/gm, "");
+      codeEl.value = src.slice(0, lineStart) + dedented + src.slice(end);
+      codeEl.selectionStart = Math.max(lineStart, pos - 2);
+      codeEl.selectionEnd = lineStart + dedented.length;
+    } else if (pos !== end && src.slice(pos, end).includes("\n")) {
+      const seg = src.slice(lineStart, end);
+      const indented = seg.replace(/^/gm, "  ");
+      codeEl.value = src.slice(0, lineStart) + indented + src.slice(end);
+      codeEl.selectionStart = lineStart;
+      codeEl.selectionEnd = lineStart + indented.length;
+    } else {
+      codeEl.value = src.slice(0, pos) + "  " + src.slice(end);
+      codeEl.selectionStart = codeEl.selectionEnd = pos + 2;
+    }
+    return onEdit();
+  }
+  if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    const lineStart = src.lastIndexOf("\n", pos - 1) + 1;
+    const indent = (src.slice(lineStart, pos).match(/^[ \t]*/) || [""])[0];
+    const before = src[pos - 1], after = src[pos];
+    if (before === "{" && after === "}") {
+      const ins = "\n" + indent + "  \n" + indent;
+      codeEl.value = src.slice(0, pos) + ins + src.slice(end);
+      codeEl.selectionStart = codeEl.selectionEnd = pos + indent.length + 3;
+    } else {
+      const extra = before === "{" ? "  " : "";
+      codeEl.value = src.slice(0, pos) + "\n" + indent + extra + src.slice(end);
+      codeEl.selectionStart = codeEl.selectionEnd = pos + 1 + indent.length + extra.length;
+    }
+    return onEdit();
+  }
+  if (AUTO_CLOSE[e.key] && pos === end) {
+    const close = AUTO_CLOSE[e.key];
+    if ((e.key === '"' || e.key === "'") && src[pos] === e.key) {
+      e.preventDefault();
+      codeEl.selectionStart = codeEl.selectionEnd = pos + 1;
+      return renderEditor();
+    }
+    e.preventDefault();
+    codeEl.value = src.slice(0, pos) + e.key + close + src.slice(end);
+    codeEl.selectionStart = codeEl.selectionEnd = pos + 1;
+    return onEdit();
+  }
+  if ((e.key === ")" || e.key === "]" || e.key === "}") && src[pos] === e.key && pos === end) {
+    e.preventDefault();
+    codeEl.selectionStart = codeEl.selectionEnd = pos + 1;
+    return renderEditor();
+  }
+  if (e.key === "Backspace" && pos === end && pos > 0
+      && AUTO_CLOSE[src[pos - 1]] === src[pos]) {
+    e.preventDefault();
+    codeEl.value = src.slice(0, pos - 1) + src.slice(pos + 1);
+    codeEl.selectionStart = codeEl.selectionEnd = pos - 1;
+    return onEdit();
+  }
+});
+
+/* ---------------- console / problems ---------------- */
+let consoleTab = "output";
+function showConsoleTab(which) {
+  consoleTab = which;
+  $("ctab-output").classList.toggle("active", which === "output");
+  $("ctab-problems").classList.toggle("active", which === "problems");
+  if (which === "problems") renderProblems();
+}
+$("ctab-output").addEventListener("click", () => showConsoleTab("output"));
+$("ctab-problems").addEventListener("click", () => showConsoleTab("problems"));
+$("btn-clear-console").addEventListener("click", () => {
+  $("console-body").innerHTML = '<span class="meta-line">Cleared. 🕊️</span>';
+  $("console-meta").textContent = "";
+  showConsoleTab("output");
+});
+function setOutput(html, meta) {
+  showConsoleTab("output");
+  $("console-body").innerHTML = html;
+  $("console-meta").textContent = meta || "";
+}
+function renderProblems() {
+  $("problems-count").textContent = diagnostics.length ? "(" + diagnostics.length + ")" : "";
+  if (consoleTab !== "problems") return;
+  const body = $("console-body");
+  if (!diagnostics.length) {
+    body.innerHTML = '<span class="ok-line">✓ No problems. Blessed. ✝️</span>';
+    return;
+  }
+  body.innerHTML = "";
+  for (const d of diagnostics) {
+    const el = document.createElement("div");
+    el.className = "diag";
+    el.innerHTML = '<span class="pos"></span><span></span>';
+    el.children[0].textContent = d.line + ":" + (d.column || 1);
+    el.children[1].textContent = d.message;
+    el.title = "Jump to line " + d.line;
+    el.addEventListener("click", () => gotoLine(d.line, d.column || 1));
+    body.appendChild(el);
+  }
+}
+function gotoLine(line, col) {
+  const lines = codeEl.value.split("\n");
+  line = Math.max(1, Math.min(line, lines.length));
+  let pos = 0;
+  for (let i = 0; i < line - 1; i++) pos += lines[i].length + 1;
+  pos += Math.max(0, Math.min((col || 1) - 1, lines[line - 1].length));
+  codeEl.focus();
+  codeEl.selectionStart = codeEl.selectionEnd = pos;
+  const lineH = state.fontSize * 1.55;
+  codeEl.scrollTop = Math.max(0, (line - 4) * lineH);
+  renderEditor();
+}
+
+/* ---------------- API ---------------- */
+async function api(path, body) {
+  const res = await fetch(path, body ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  } : undefined);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+async function runCode() {
+  const btn = $("btn-run");
+  btn.disabled = true;
+  btn.textContent = "⏳ Running…";
+  setOutput('<span class="meta-line">Compiling… 🛕</span>');
+  const t0 = performance.now();
+  try {
+    const r = await api("/api/run", { source: codeEl.value });
+    const ms = Math.round(performance.now() - t0);
+    let html = "";
+    if (r.stdout) html += escapeHtml(r.stdout);
+    if (r.stderr) html += '<span class="stderr">' + escapeHtml(r.stderr) + "</span>";
+    if (!r.stdout && !r.stderr)
+      html = '<span class="meta-line">(no output)</span>';
+    const verdict = r.ok
+      ? '<span class="ok-line">✓ exit ' + r.exit_code + "</span>"
+      : '<span class="stderr">✗ ' + (r.stage || "run") + " failed · exit " + r.exit_code + "</span>";
+    setOutput(html + "\n" + verdict,
+      (r.stage || "run") + " · exit " + r.exit_code + " · " + ms + " ms");
+    setConnected(true);
+  } catch (err) {
+    setOutput('<span class="stderr">Could not reach the holycc server (' +
+      escapeHtml(String(err.message || err)) +
+      '). Is `holycc editor` still running?</span>');
+    setConnected(false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "▶ Run";
+  }
+}
+async function runCheck(silent) {
+  try {
+    const r = await api("/api/check", { source: codeEl.value });
+    diagnostics = Array.isArray(r.diagnostics) ? r.diagnostics : [];
+    setConnected(true);
+  } catch (err) {
+    if (!silent) toast("Check failed: server unreachable");
+    setConnected(false);
+    return;
+  }
+  renderEditor();
+  renderProblems();
+  if (!silent) {
+    if (diagnostics.length) showConsoleTab("problems");
+    else toast("✓ No problems — blessed ✝️");
+  }
+}
+$("btn-run").addEventListener("click", runCode);
+$("btn-check").addEventListener("click", () => runCheck(false));
+
+async function loadExamples() {
+  const sel = $("examples");
+  let examples = FALLBACK_EXAMPLES;
+  try {
+    const r = await api("/api/examples");
+    if (r && Array.isArray(r.examples) && r.examples.length) examples = r.examples;
+    setConnected(true);
+  } catch (err) { setConnected(false); }
+  sel.innerHTML = '<option value="">📚 Examples…</option>';
+  examples.forEach((ex, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = ex.name;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => {
+    if (sel.value === "") return;
+    const ex = examples[Number(sel.value)];
+    const name = ex.name.endsWith(".HC") ? ex.name : ex.name + ".HC";
+    newTab(name, ex.source);
+    sel.value = "";
+    toast("Opened example " + name + " 📚");
+  };
+}
+function setConnected(on) {
+  $("conn-dot").className = on ? "on" : "off";
+  $("conn-label").textContent = on ? "holycc connected" : "server offline";
+}
+async function loadHealth() {
+  try {
+    const r = await api("/api/health");
+    setConnected(!!r.ok);
+    if (r.version) $("st-version").textContent = "holycc " + r.version;
+  } catch (err) {
+    setConnected(false);
+    $("st-version").textContent = "preview mode";
+  }
+}
+</script>
+<script>
+"use strict";
+/* ---------------- import / export / copy ---------------- */
+$("btn-import").addEventListener("click", () => $("file-input").click());
+$("file-input").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const text = await file.text();
+  newTab(file.name, text);
+  toast("Imported " + file.name + " ⬆");
+});
+function exportBuffer() {
+  const blob = new Blob([codeEl.value], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = tab().name || "untitled.HC";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  tab().saved = codeEl.value;
+  renderTabs(); persist();
+  toast("Exported " + a.download + " ⬇");
+}
+$("btn-export").addEventListener("click", exportBuffer);
+$("btn-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(codeEl.value);
+    toast("Code copied ⧉");
+  } catch (err) {
+    codeEl.select();
+    document.execCommand("copy");
+    toast("Code copied ⧉");
+  }
+});
+
+/* ---------------- find & replace ---------------- */
+let findMatches = [], findIdx = -1;
+function computeMatches() {
+  const q = $("find-input").value;
+  findMatches = [];
+  if (!q) { $("find-count").textContent = ""; return; }
+  const src = codeEl.value.toLowerCase(), needle = q.toLowerCase();
+  let i = 0;
+  while ((i = src.indexOf(needle, i)) >= 0) { findMatches.push(i); i += Math.max(1, needle.length); }
+  $("find-count").textContent = findMatches.length
+    ? (findIdx >= 0 ? (findIdx + 1) + " / " : "") + findMatches.length + " found"
+    : "no matches";
+}
+function jumpToMatch(idx) {
+  if (!findMatches.length) return;
+  findIdx = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+  const start = findMatches[findIdx];
+  codeEl.focus();
+  codeEl.selectionStart = start;
+  codeEl.selectionEnd = start + $("find-input").value.length;
+  const line = codeEl.value.slice(0, start).split("\n").length;
+  codeEl.scrollTop = Math.max(0, (line - 4) * state.fontSize * 1.55);
+  computeMatches();
+  renderEditor();
+}
+function openFind(withReplace) {
+  $("findbar").classList.add("open");
+  const sel = codeEl.value.slice(codeEl.selectionStart, codeEl.selectionEnd);
+  if (sel && !sel.includes("\n")) $("find-input").value = sel;
+  computeMatches();
+  (withReplace ? $("replace-input") : $("find-input")).focus();
+  $("find-input").select();
+}
+function closeFind() { $("findbar").classList.remove("open"); codeEl.focus(); }
+$("btn-find").addEventListener("click", () => openFind(false));
+$("find-close").addEventListener("click", closeFind);
+$("find-input").addEventListener("input", () => { findIdx = -1; computeMatches(); });
+$("find-next").addEventListener("click", () => jumpToMatch(findIdx + 1));
+$("find-prev").addEventListener("click", () => jumpToMatch(findIdx - 1));
+$("find-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") jumpToMatch(findIdx + (e.shiftKey ? -1 : 1));
+  if (e.key === "Escape") closeFind();
+});
+$("replace-one").addEventListener("click", () => {
+  const q = $("find-input").value;
+  if (!q) return;
+  const start = codeEl.selectionStart, end = codeEl.selectionEnd;
+  if (codeEl.value.slice(start, end).toLowerCase() === q.toLowerCase()) {
+    codeEl.value = codeEl.value.slice(0, start) + $("replace-input").value + codeEl.value.slice(end);
+    codeEl.selectionStart = codeEl.selectionEnd = start + $("replace-input").value.length;
+    onEdit();
+  }
+  computeMatches();
+  jumpToMatch(findIdx);
+});
+$("replace-all").addEventListener("click", () => {
+  const q = $("find-input").value;
+  if (!q) return;
+  const parts = codeEl.value.split(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
+  const count = parts.length - 1;
+  codeEl.value = parts.join($("replace-input").value);
+  findIdx = -1;
+  onEdit(); computeMatches();
+  toast("Replaced " + count + " occurrence" + (count === 1 ? "" : "s"));
+});
+
+/* ---------------- theme / font / wrap ---------------- */
+function applyTheme(name) {
+  state.theme = name;
+  document.documentElement.dataset.theme = name;
+  $("theme").value = name;
+  $("st-theme").textContent = "🎨 " + name[0].toUpperCase() + name.slice(1);
+  persist();
+}
+$("theme").addEventListener("change", (e) => applyTheme(e.target.value));
+function applyFontSize(px) {
+  state.fontSize = Math.max(10, Math.min(24, px));
+  document.documentElement.style.setProperty("--code-size", state.fontSize + "px");
+  renderEditor(); persist();
+}
+$("btn-font-inc").addEventListener("click", () => applyFontSize(state.fontSize + 1));
+$("btn-font-dec").addEventListener("click", () => applyFontSize(state.fontSize - 1));
+function applyWrap(on) {
+  state.wrap = on;
+  document.body.classList.toggle("wrap", on);
+  $("btn-wrap").classList.toggle("toggled", on);
+  renderEditor(); persist();
+}
+$("btn-wrap").addEventListener("click", () => applyWrap(!state.wrap));
+
+/* ---------------- help modal ---------------- */
+$("btn-help").addEventListener("click", () => $("modal-back").classList.add("open"));
+$("modal-close").addEventListener("click", () => $("modal-back").classList.remove("open"));
+$("modal-back").addEventListener("click", (e) => {
+  if (e.target === $("modal-back")) $("modal-back").classList.remove("open");
+});
+
+/* ---------------- global shortcuts ---------------- */
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === "Enter") { e.preventDefault(); runCode(); }
+  else if (mod && e.shiftKey && e.key.toLowerCase() === "b") { e.preventDefault(); runCheck(false); }
+  else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); exportBuffer(); }
+  else if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); openFind(false); }
+  else if (mod && e.key.toLowerCase() === "h") { e.preventDefault(); openFind(true); }
+  else if (mod && e.key.toLowerCase() === "g") {
+    e.preventDefault();
+    const total = codeEl.value.split("\n").length;
+    const answer = prompt("Go to line (1–" + total + "):");
+    const n = parseInt(answer, 10);
+    if (!Number.isNaN(n)) gotoLine(n, 1);
+  }
+  else if (mod && e.key === " ") { e.preventDefault(); codeEl.focus(); openAutocomplete(true); }
+  else if (e.key === "Escape") {
+    closeAutocomplete();
+    $("modal-back").classList.remove("open");
+    if ($("findbar").classList.contains("open")) closeFind();
+  }
+});
+document.addEventListener("click", (e) => {
+  if (acOpen() && !acEl.contains(e.target) && e.target !== codeEl) closeAutocomplete();
+});
+
+/* ---------------- init ---------------- */
+applyTheme(state.theme || "midnight");
+document.documentElement.style.setProperty("--code-size", (state.fontSize || 14) + "px");
+document.body.classList.toggle("wrap", !!state.wrap);
+$("btn-wrap").classList.toggle("toggled", !!state.wrap);
+if (state.active >= state.tabs.length) state.active = 0;
+codeEl.value = tab().source;
+renderTabs();
+renderEditor();
+renderProblems();
+loadHealth();
+loadExamples();
+runCheck(true);
+codeEl.focus();
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod cfg;
 pub mod codegen;
+pub mod editor;
 pub mod imports;
 pub mod lexer;
 pub mod optimize;

@@ -1,5 +1,17 @@
 ## Unreleased
 
+## 10.9.0 — web editor (`holycc editor`)
+
+- Added `holycc editor [--port 7777] [--no-open] [--cc cc]`: the compiler
+  binary now serves an embedded Liquid Glass web editor on `127.0.0.1`
+  only, so compiler and editor ship as one program. Hand-rolled HTTP/1.1
+  + JSON on std threads — no new dependencies.
+- Editor API: `GET /` (embedded `editor/index.html`), `GET /api/health`,
+  `GET /api/examples` (curated embedded examples), `POST /api/check`
+  (frontend + semantic + type diagnostics with line/column) and
+  `POST /api/run` (compile through the real pipeline, run with a 5s
+  timeout; `-lm` always, `-pthread` when `Spawn` is used).
+
 ## 10.8.0 — exceptions, Spawn, shell style, REPL
 
 - Added TempleOS-style exceptions: `try { ... } catch { ... }`, `throw(expr);`

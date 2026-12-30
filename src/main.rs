@@ -40,7 +40,7 @@ struct Args {
     #[command(subcommand)]
     command: Option<Command_>,
 
-    /// Input .HC (HolyC) source file (or `holycc repl` for the interactive shell)
+    /// Input .HC (HolyC) source file (or `holycc repl` / `holycc editor`)
     input: Option<PathBuf>,
 
     /// Output binary path (default: input file name without extension)
@@ -149,6 +149,18 @@ enum Command_ {
         #[arg(long, default_value = "cc")]
         cc: String,
     },
+    /// Web editor: serve the embedded Liquid Glass editor on localhost
+    Editor {
+        /// Port to listen on (127.0.0.1 only)
+        #[arg(long, default_value_t = 7777)]
+        port: u16,
+        /// Don't open the browser automatically
+        #[arg(long)]
+        no_open: bool,
+        /// C compiler to invoke (default: cc)
+        #[arg(long, default_value = "cc")]
+        cc: String,
+    },
 }
 
 fn stage<T>(quiet: bool, label: &str, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -173,11 +185,15 @@ fn main() {
 }
 
 fn run(args: Args) -> anyhow::Result<()> {
-    if let Some(Command_::Repl { cc }) = &args.command {
-        return holyc_compiler::repl::run_repl(cc);
+    match &args.command {
+        Some(Command_::Repl { cc }) => return holyc_compiler::repl::run_repl(cc),
+        Some(Command_::Editor { port, no_open, cc }) => {
+            return holyc_compiler::editor::run_editor(*port, *no_open, cc);
+        }
+        None => {}
     }
     let Some(input) = args.input.clone() else {
-        anyhow::bail!("missing input file; usage: holycc <file.HC> [options], or `holycc repl` for the interactive shell");
+        anyhow::bail!("missing input file; usage: holycc <file.HC> [options], `holycc repl` for the interactive shell, or `holycc editor` for the web editor");
     };
     // From here on `args.input` is known present; shadow with the path.
     let args = Args {
