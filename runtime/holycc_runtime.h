@@ -278,16 +278,13 @@ static inline void holycc_sleep_ms(I64 milliseconds) {
     }
 }
 #define Sleep(ms)        holycc_sleep_ms((I64)(ms))
-#define Beep()           (putchar('\a'), fflush(stdout))
+/* Beep() rings the terminal bell; Beep(freq_hz, ms) asks the editor to
+   play a tone (see the TempleOS section at the end of this header). */
+#define HOLYCC_BEEP_PICK(_1, _2, NAME, ...) NAME
+#define Beep(...)        HOLYCC_BEEP_PICK(__VA_ARGS__, holycc_beep2, holycc_beep0)(__VA_ARGS__)
 #define Rand()           ((F64)rand() / ((F64)RAND_MAX + 1.0))
 
-/* -- the oracle: a random word, in the spirit of TempleOS's GodWord -- */
-static inline const char *holycc_god_word(void) {
-    static const char *w[] = {"light","water","stone","river","seed","wind","fire","bread",
-                              "garden","mountain","song","star","road","dust","dawn","harvest"};
-    return w[rand() % (int)(sizeof(w) / sizeof(w[0]))];
-}
-#define GodWord()        holycc_god_word()
+/* GodWord()/GodWords(n): see the TempleOS oracle at the end of this header. */
 
 static inline char *holycc_strncpy(char *dst, const char *src, I64 cap) {
     if (!dst || cap <= 0) return dst;
@@ -590,3 +587,281 @@ static inline I64 holycc_path_has_extension(const char *path, const char *ext) {
 }
 #define PathExtension(p) holycc_path_extension((const char*)(p))
 #define PathHasExtension(p,e) holycc_path_has_extension((const char*)(p),(const char*)(e))
+/* ======================================================================
+   TempleOS corner: graphics, music, the oracle and the debugger.
+
+   Graphics and music talk to the `holycc editor` web UI through OSC
+   escape sequences on stdout:
+
+       ESC ] holycc ; CMD ; arg ; arg ... BEL
+       e.g. "\033]holycc;plot;10;20;14\007"
+
+   They are emitted ONLY when the HOLYCC_EDITOR environment variable is
+   set (the editor server sets it for programs it runs). Everywhere else
+   the Gr functions, Play and Beep(freq, ms) are silent no-ops, so terminal and test
+   output stays clean. The canvas is TempleOS's 640x480 with the classic
+   16-color palette (BLACK..WHITE below); coordinates are passed through
+   unchecked and the editor clips.
+
+   The oracle (GodWord/GodWords) always prints, editor or not.
+
+   The debugger hooks (holycc_dbg_*) are emitted by the compiler in
+   debug builds; they do nothing unless HOLYCC_DEBUG is set. See
+   holycc_dbg_hit below for the pause protocol.
+   ====================================================================== */
+
+/* -- the 16 TempleOS colors -- */
+#define BLACK    0
+#define BLUE     1
+#define GREEN    2
+#define CYAN     3
+#define RED      4
+#define PURPLE   5
+#define BROWN    6
+#define LTGRAY   7
+#define DKGRAY   8
+#define LTBLUE   9
+#define LTGREEN  10
+#define LTCYAN   11
+#define LTRED    12
+#define LTPURPLE 13
+#define YELLOW   14
+#define WHITE    15
+
+static inline int holycc_in_editor(void) {
+    static int cached = -1;
+    if (cached < 0) cached = getenv("HOLYCC_EDITOR") != NULL;
+    return cached;
+}
+
+/* Print `text` with the OSC field separator and terminators neutralized. */
+static inline void holycc_osc_text(const char *text) {
+    if (!text) return;
+    for (const char *p = text; *p; ++p) {
+        char c = *p;
+        if (c == ';' || c == '\033' || c == '\007' || c == '\n' || c == '\r') c = ' ';
+        putchar((unsigned char)c);
+    }
+}
+
+/* -- graphics (no-ops outside the editor) -- */
+static inline void holycc_gr_clear(I64 color) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;clear;%lld\007", (long long)color);
+    fflush(stdout);
+}
+static inline void holycc_gr_plot(I64 x, I64 y, I64 color) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;plot;%lld;%lld;%lld\007",
+           (long long)x, (long long)y, (long long)color);
+    fflush(stdout);
+}
+static inline void holycc_gr_line(I64 x1, I64 y1, I64 x2, I64 y2, I64 color) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;line;%lld;%lld;%lld;%lld;%lld\007",
+           (long long)x1, (long long)y1, (long long)x2, (long long)y2,
+           (long long)color);
+    fflush(stdout);
+}
+static inline void holycc_gr_rect(I64 x, I64 y, I64 w, I64 h, I64 color) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;rect;%lld;%lld;%lld;%lld;%lld\007",
+           (long long)x, (long long)y, (long long)w, (long long)h,
+           (long long)color);
+    fflush(stdout);
+}
+static inline void holycc_gr_circle(I64 x, I64 y, I64 r, I64 color) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;circle;%lld;%lld;%lld;%lld\007",
+           (long long)x, (long long)y, (long long)r, (long long)color);
+    fflush(stdout);
+}
+static inline void holycc_gr_text(I64 x, I64 y, I64 color, const char *text) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;text;%lld;%lld;%lld;",
+           (long long)x, (long long)y, (long long)color);
+    holycc_osc_text(text);
+    printf("\007");
+    fflush(stdout);
+}
+#define GrClear(color)            holycc_gr_clear((I64)(color))
+#define GrPlot(x, y, color)       holycc_gr_plot((I64)(x), (I64)(y), (I64)(color))
+#define GrLine(x1, y1, x2, y2, color) \
+    holycc_gr_line((I64)(x1), (I64)(y1), (I64)(x2), (I64)(y2), (I64)(color))
+#define GrRect(x, y, w, h, color) \
+    holycc_gr_rect((I64)(x), (I64)(y), (I64)(w), (I64)(h), (I64)(color))
+#define GrCircle(x, y, r, color)  holycc_gr_circle((I64)(x), (I64)(y), (I64)(r), (I64)(color))
+#define GrText(x, y, color, text) \
+    holycc_gr_text((I64)(x), (I64)(y), (I64)(color), (const char *)(text))
+
+/* -- music (no-ops outside the editor) --
+   Play("C4 E4 G4 C5") hands the note string to the editor, which plays
+   it with WebAudio. Beep(freq_hz, ms) plays a single tone; plain Beep()
+   still rings the terminal bell. */
+static inline void holycc_play(const char *notes) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;play;");
+    holycc_osc_text(notes);
+    printf("\007");
+    fflush(stdout);
+}
+#define Play(notes) holycc_play((const char *)(notes))
+static inline void holycc_beep0(void) {
+    putchar('\a');
+    fflush(stdout);
+}
+static inline void holycc_beep2(I64 freq_hz, I64 ms) {
+    if (!holycc_in_editor()) return;
+    printf("\033]holycc;beep;%lld;%lld\007", (long long)freq_hz, (long long)ms);
+    fflush(stdout);
+}
+
+/* -- the oracle: GodWord() / GodWords(n), in the spirit of TempleOS --
+   A private xorshift RNG (seeded once from time + pid) so consulting
+   the oracle never disturbs the program's own rand() sequence. */
+static inline U64 holycc_oracle_rand(void) {
+    static U64 state = 0;
+    if (state == 0) {
+        struct timespec ts = {0};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        state = (U64)ts.tv_sec * UINT64_C(0x9E3779B97F4A7C15)
+              ^ (U64)ts.tv_nsec
+              ^ ((U64)(unsigned)getpid() << 32)
+              ^ (U64)(uintptr_t)&state;
+        if (state == 0) state = UINT64_C(0x2545F4914F6CDD1D);
+        for (int i = 0; i < 8; ++i) (void)holycc_oracle_rand();
+    }
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    return state * UINT64_C(0x2545F4914F6CDD1D);
+}
+static inline const char *holycc_god_word(void) {
+    static const char *w[] = {
+        "light", "water", "stone", "river", "seed", "wind", "fire", "bread",
+        "garden", "mountain", "song", "star", "road", "dust", "dawn", "harvest",
+        "temple", "altar", "candle", "prayer", "psalm", "angel", "dove", "lamb",
+        "shepherd", "valley", "shadow", "mercy", "grace", "glory", "crown", "throne",
+        "kingdom", "covenant", "prophet", "miracle", "blessing", "sacrifice", "incense", "oil",
+        "wine", "wheat", "olive", "vine", "fig", "honey", "milk", "salt",
+        "desert", "wilderness", "oasis", "well", "spring", "fountain", "stream", "sea",
+        "shore", "wave", "storm", "thunder", "lightning", "rain", "snow", "frost",
+        "sun", "moon", "eclipse", "comet", "orbit", "heaven", "earth", "abyss",
+        "forest", "cedar", "oak", "pine", "rose", "lily", "thorn", "branch",
+        "root", "leaf", "fruit", "flower", "meadow", "field", "plow", "sickle",
+        "sheep", "goat", "ox", "horse", "lion", "eagle", "raven", "serpent",
+        "fish", "whale", "bee", "butterfly", "wolf", "bear", "deer", "fox",
+        "sword", "shield", "spear", "arrow", "bow", "helmet", "armor", "banner",
+        "gate", "wall", "tower", "bridge", "pillar", "arch", "dome", "vault",
+        "scroll", "tablet", "seal", "key", "lock", "chain", "mirror", "lamp",
+        "gold", "silver", "bronze", "iron", "ruby", "pearl", "crystal", "amber",
+        "silk", "linen", "wool", "clay", "glass", "marble", "ivory", "ebony",
+        "morning", "evening", "midnight", "twilight", "season", "century", "eternity", "moment",
+        "wisdom", "truth", "justice", "peace", "faith", "hope", "love", "joy",
+        "sorrow", "wrath", "fear", "courage", "patience", "humility", "pride", "envy",
+        "dream", "vision", "riddle", "secret", "mystery", "wonder", "sign", "omen",
+        "journey", "exile", "return", "promise", "destiny", "fortune", "chance", "fate",
+        "voice", "whisper", "echo", "silence", "bell", "trumpet", "harp", "drum",
+        "dance", "feast", "fast", "vigil", "pilgrim", "hermit", "monk", "priest",
+        "child", "elder", "mother", "father", "brother", "sister", "friend", "stranger",
+        "builder", "farmer", "fisher", "hunter", "weaver", "potter", "smith", "scribe",
+        "code", "compiler", "kernel", "circuit", "signal", "pixel", "cursor", "window",
+        "memory", "register", "stack", "thread", "process", "buffer", "vector", "matrix"
+    };
+    return w[holycc_oracle_rand() % (sizeof(w) / sizeof(w[0]))];
+}
+#define GodWord() holycc_god_word()
+static inline void holycc_god_words(I64 n) {
+    for (I64 i = 0; i < n; ++i)
+        printf("%s%s", i ? " " : "", holycc_god_word());
+    printf("\n");
+    fflush(stdout);
+}
+#define GodWords(n) holycc_god_words((I64)(n))
+
+/* -- debugger hooks (emitted by the compiler in debug builds) --
+   Before each statement the compiler reports the in-scope variables with
+   holycc_dbg_var*() and then calls holycc_dbg_hit(line). Without
+   HOLYCC_DEBUG in the environment a hit returns immediately. With it,
+   execution pauses when `line` is listed in HOLYCC_BREAKPOINTS
+   ("3,7,12") or when stepping. A pause announces itself on stdout:
+
+       ESC ] holycc ; hit ; LINE BEL
+       ESC ] holycc ; var ; name ; value BEL     (one per variable)
+
+   then reads one command line from stdin: "s" step to the next hit,
+   "c" continue, "q" quit (exit 0). End of stdin also quits, so a
+   vanished editor never leaves a spinning program behind. Pending
+   variables are cleared after every hit, paused or not. */
+#define HOLYCC_DBG_MAX_VARS 128
+typedef struct HolyCCDbgVar {
+    const char *name;
+    char value[192];
+} HolyCCDbgVar;
+static HolyCCDbgVar holycc_dbg_vars[HOLYCC_DBG_MAX_VARS];
+static int holycc_dbg_var_count = 0;
+
+static inline void holycc_dbg_set(const char *name, const char *value) {
+    if (!name) return;
+    for (int i = 0; i < holycc_dbg_var_count; ++i) {
+        if (strcmp(holycc_dbg_vars[i].name, name) == 0) {
+            snprintf(holycc_dbg_vars[i].value, sizeof(holycc_dbg_vars[i].value),
+                     "%s", value ? value : "(null)");
+            return;
+        }
+    }
+    if (holycc_dbg_var_count >= HOLYCC_DBG_MAX_VARS) return;
+    HolyCCDbgVar *slot = &holycc_dbg_vars[holycc_dbg_var_count++];
+    slot->name = name;
+    snprintf(slot->value, sizeof(slot->value), "%s", value ? value : "(null)");
+}
+static inline void holycc_dbg_var(const char *name, long long value) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", value);
+    holycc_dbg_set(name, buf);
+}
+static inline void holycc_dbg_var_f(const char *name, double value) {
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%g", value);
+    holycc_dbg_set(name, buf);
+}
+static inline void holycc_dbg_var_s(const char *name, const char *value) {
+    holycc_dbg_set(name, value);
+}
+
+static inline int holycc_dbg_is_breakpoint(I64 line) {
+    const char *list = getenv("HOLYCC_BREAKPOINTS");
+    if (!list) return 0;
+    while (*list) {
+        char *end = NULL;
+        long n = strtol(list, &end, 10);
+        if (end == list) break;
+        if (n == (long)line) return 1;
+        list = *end == ',' ? end + 1 : end;
+    }
+    return 0;
+}
+
+static inline void holycc_dbg_hit(I64 line) {
+    static int stepping = 0;
+    if (!getenv("HOLYCC_DEBUG")) {
+        holycc_dbg_var_count = 0;
+        return;
+    }
+    if (stepping || holycc_dbg_is_breakpoint(line)) {
+        printf("\033]holycc;hit;%lld\007", (long long)line);
+        for (int i = 0; i < holycc_dbg_var_count; ++i) {
+            printf("\033]holycc;var;");
+            holycc_osc_text(holycc_dbg_vars[i].name);
+            printf(";");
+            holycc_osc_text(holycc_dbg_vars[i].value);
+            printf("\007");
+        }
+        fflush(stdout);
+        char cmd[64];
+        if (!fgets(cmd, sizeof(cmd), stdin)) exit(0); /* editor went away */
+        if (cmd[0] == 'q' || cmd[0] == 'Q') exit(0);
+        stepping = (cmd[0] == 's' || cmd[0] == 'S');
+    }
+    holycc_dbg_var_count = 0;
+}

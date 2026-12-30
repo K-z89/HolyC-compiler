@@ -10,7 +10,10 @@ fn check_examples(ssa_opt: bool) {
     let work = std::env::temp_dir().join(format!("holycc-e2e-{}-{}", std::process::id(), ssa_opt));
     std::fs::create_dir_all(&work).unwrap();
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-    let options = holyc_compiler::codegen::GenOptions { ssa_opt };
+    let options = holyc_compiler::codegen::GenOptions {
+        ssa_opt,
+        ..Default::default()
+    };
     let mut checked = 0;
     let mut entries: Vec<_> = std::fs::read_dir(root.join("examples"))
         .unwrap()
@@ -73,7 +76,10 @@ fn ssa_example_is_actually_optimized() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let program =
         holyc_compiler::imports::load_program(&root.join("examples/ssa.HC"), &[]).unwrap();
-    let on = holyc_compiler::codegen::GenOptions { ssa_opt: true };
+    let on = holyc_compiler::codegen::GenOptions {
+        ssa_opt: true,
+        ..Default::default()
+    };
     let (_, report) = holyc_compiler::codegen::generate_with_options(&program, &on);
     assert!(
         report.runs_rewritten >= 2,

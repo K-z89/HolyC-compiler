@@ -38,6 +38,12 @@ fn fold_stmts(stmts: Vec<Stmt>) -> Vec<Stmt> {
 }
 
 fn fold_stmt(s: Stmt) -> Stmt {
+    let line = s.line;
+    let kind = fold_stmt_kind(s.kind);
+    Stmt::new(kind, line)
+}
+
+fn fold_stmt_kind(s: StmtKind) -> StmtKind {
     match s {
         StmtKind::ExprStmt(e) => StmtKind::ExprStmt(fold_expr(e)),
         StmtKind::VarDecl {
@@ -115,6 +121,8 @@ fn fold_stmt(s: Stmt) -> Stmt {
             catch_body: fold_stmts(catch_body),
         },
         StmtKind::Throw(v) => StmtKind::Throw(v.map(fold_expr)),
+        StmtKind::Lock(body) => StmtKind::Lock(fold_stmts(body)),
+        StmtKind::Asm(parts) => StmtKind::Asm(parts),
         other @ (StmtKind::Break | StmtKind::Continue | StmtKind::Goto(_) | StmtKind::Label(_)) => {
             other
         }
@@ -238,12 +246,12 @@ mod tests {
             name: "test".into(),
             ret: Type::I64,
             params: vec![],
-            body: vec![StmtKind::Return(Some(expr))],
+            body: vec![StmtKind::Return(Some(expr)).into()],
             is_extern: false,
         })];
         let folded = fold_constants_program(program);
         match &folded[0] {
-            TopLevel::Fn(f) => match &f.body[0] {
+            TopLevel::Fn(f) => match &f.body[0].kind {
                 StmtKind::Return(Some(e)) => e.clone(),
                 _ => panic!("expected return expression"),
             },

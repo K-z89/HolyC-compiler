@@ -184,6 +184,13 @@ impl Parser {
             let is_union = *self.peek() == Tok::KwUnion;
             self.bump();
             let name = self.ident_name()?;
+            // Single inheritance: `class Child : Parent { ... };`
+            let parent = if *self.peek() == Tok::Colon {
+                self.bump();
+                Some(self.ident_name()?)
+            } else {
+                None
+            };
             self.expect(&Tok::LBrace)?;
             let mut fields = Vec::new();
             while *self.peek() != Tok::RBrace {
@@ -218,6 +225,7 @@ impl Parser {
                 name,
                 fields,
                 is_union,
+                parent,
             }));
         }
 
@@ -360,6 +368,11 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
+        let line = self.line() as u32;
+        Ok(Stmt::new(self.parse_stmt_kind()?, line))
+    }
+
+    fn parse_stmt_kind(&mut self) -> Result<StmtKind> {
         if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Colon) {
             let name = self.ident_name()?;
             self.expect(&Tok::Colon)?;
@@ -407,7 +420,8 @@ impl Parser {
                 self.bump();
                 self.expect(&Tok::LParen)?;
                 let init = if *self.peek() != Tok::Semi {
-                    Some(Box::new(self.parse_simple_stmt()?))
+                    let line = self.line() as u32;
+                    Some(Box::new(Stmt::new(self.parse_simple_stmt()?, line)))
                 } else {
                     None
                 };
@@ -542,6 +556,61 @@ impl Parser {
                 self.expect(&Tok::Semi)?;
                 Ok(StmtKind::Throw(value))
             }
+            Tok::KwLock => {
+                self.bump();
+                // `lock { ... }` or `lock stmt;` (TempleOS prefix style).
+                Ok(StmtKind::Lock(self.parse_stmt_as_block()?))
+            }
+            Tok::KwAsm => {
+                self.bump();
+                // `asm { "nop" "ret" }` or `asm("nop");` — GNU asm passthrough.
+                let mut parts = Vec::new();
+                if *self.peek() == Tok::LBrace {
+                    self.bump();
+                    while *self.peek() != Tok::RBrace {
+                        match self.bump() {
+                            Tok::Str(text) => parts.push(text),
+                            Tok::Semi | Tok::Comma => {}
+                            other => bail!(
+                                "line {}: asm block takes string literals, found {:?}; \
+                                 write asm {{ \"nop\" }}",
+                                self.line(),
+                                other
+                            ),
+                        }
+                    }
+                    self.expect(&Tok::RBrace)?;
+                } else if *self.peek() == Tok::LParen {
+                    self.bump();
+                    loop {
+                        match self.bump() {
+                            Tok::Str(text) => parts.push(text),
+                            other => bail!(
+                                "line {}: asm(...) takes string literals, found {:?}",
+                                self.line(),
+                                other
+                            ),
+                        }
+                        if *self.peek() == Tok::Comma {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&Tok::RParen)?;
+                    self.expect(&Tok::Semi)?;
+                } else {
+                    bail!(
+                        "line {}: expected '{{' or '(' after asm, found {:?}",
+                        self.line(),
+                        self.peek()
+                    );
+                }
+                if parts.is_empty() {
+                    bail!("line {}: asm block is empty", self.line());
+                }
+                Ok(StmtKind::Asm(parts))
+            }
             Tok::Str(_) => {
                 // HolyC: a bare string statement is an implicit Print call.
                 //   "x = %d\n", x;   ==>   Print("x = %d\n", x);
@@ -581,7 +650,7 @@ impl Parser {
     /// A statement without its trailing semicolon handling - used inside
     /// `for (...)` headers and as the general non-semicolon statement forms
     /// (var decl or expr statement).
-    fn parse_simple_stmt(&mut self) -> Result<Stmt> {
+    fn parse_simple_stmt(&mut self) -> Result<StmtKind> {
         if self.is_type_start() {
             let ty = self.parse_type()?;
             let name = self.ident_name()?;

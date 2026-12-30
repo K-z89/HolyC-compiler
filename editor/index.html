@@ -232,6 +232,51 @@
     #console-pane { flex-basis: 150px; }
     button, select { padding: 6px 10px; font-size: 12px; }
   }
+
+  /* ---------- Temple Screen / debug / symbols / minimap / DolDoc ---------- */
+  #screen-pane { display:none; flex:0 0 auto; flex-direction:column; overflow:hidden; }
+  #screen-pane.open { display:flex; }
+  #screen-head,#debug-head { display:flex; align-items:center; gap:6px; padding:7px 10px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+  #screen-head .title,#debug-head .title { font-weight:800; font-size:13px; margin-right:4px; }
+  #screen-wrap { display:flex; justify-content:center; padding:10px; background:rgba(0,0,0,.35); }
+  #temple-screen { width:min(640px,100%); aspect-ratio:4/3; max-height:340px; object-fit:contain; image-rendering:pixelated; background:#000; border:2px solid var(--border); border-radius:8px; }
+  #debug-pane { display:none; flex:0 0 auto; flex-direction:column; overflow:hidden; max-height:220px; }
+  #debug-pane.open { display:flex; }
+  #debug-vars { overflow:auto; padding:8px 14px; font-family:var(--font-code); font-size:12.5px; }
+  #debug-vars table { border-collapse:collapse; width:100%; }
+  #debug-vars td { padding:3px 8px; border-bottom:1px solid var(--border); }
+  #debug-vars td:first-child { color:var(--accent2); font-weight:700; width:38%; }
+  #debug-status { color:var(--muted); font-size:12px; font-family:var(--font-code); }
+  #symbols { display:none; flex:0 0 190px; overflow:auto; padding:10px 8px; border-right:1px solid var(--border); background:rgba(0,0,0,.08); }
+  #symbols.open { display:block; }
+  #symbols h3 { font-size:11px; text-transform:uppercase; letter-spacing:.7px; color:var(--muted); margin:2px 6px 8px; }
+  .sym { display:flex; gap:7px; align-items:baseline; padding:5px 8px; border-radius:9px; cursor:pointer; font-size:12.5px; font-family:var(--font-code); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sym:hover { background:var(--glass); }
+  .sym .ln-no { margin-left:auto; color:var(--muted); font-size:11px; }
+  #minimap { flex:0 0 74px; width:74px; cursor:pointer; background:rgba(0,0,0,.14); border-left:1px solid var(--border); }
+  #gutter .ln { cursor:pointer; white-space:nowrap; }
+  #gutter .fold { display:inline-block; width:13px; text-align:center; color:var(--accent2); font-size:10px; cursor:pointer; }
+  #gutter .fold:hover { color:var(--accent); }
+  #gutter .bp { display:inline-block; width:9px; height:9px; border-radius:50%; margin-left:5px; vertical-align:middle; }
+  #gutter .ln.has-bp .bp { background:#ff453a; box-shadow:0 0 7px #ff453a; }
+  #gutter .ln.debug-cur { color:var(--on-accent); background:var(--accent); border-radius:5px; font-weight:800; }
+  #debug-line-bar { position:absolute; left:0; right:0; display:none; pointer-events:none; background:rgba(255,214,10,.16); border-top:1px solid var(--accent); border-bottom:1px solid var(--accent); z-index:2; }
+  #doldoc-preview { display:none; flex:1; overflow:auto; padding:22px 28px; line-height:1.65; font-size:15px; border-left:1px solid var(--border); background:rgba(0,0,0,.10); min-width:0; }
+  #doldoc-preview.open { display:block; }
+  #doldoc-preview h1 { font-size:26px; margin:.4em 0 .5em; letter-spacing:-.5px; }
+  #doldoc-preview h2 { font-size:20px; margin:.9em 0 .4em; }
+  #doldoc-preview p { margin:.55em 0; }
+  #doldoc-preview a { color:var(--accent2); }
+  #doldoc-preview hr { border:0; border-top:2px solid var(--border); margin:16px 0; }
+  #doldoc-preview .ct { text-align:center; }
+  #doldoc-preview pre.dd-code { font-family:var(--font-code); font-size:13px; background:rgba(0,0,0,.28); border:1px solid var(--border); border-radius:14px; padding:12px 14px; overflow:auto; white-space:pre; }
+  #doldoc-preview .dd-run { margin:8px 0 4px; }
+  #doldoc-preview .dd-out { font-family:var(--font-code); font-size:12.5px; white-space:pre-wrap; color:var(--ok); margin:4px 0 12px; }
+  #doldoc-preview canvas.sprite { image-rendering:pixelated; border:1px solid var(--border); border-radius:8px; background:#000; margin:8px 0; }
+  #console-body .oracle { color:var(--accent); font-style:italic; }
+  @media (max-width:820px){ #symbols{flex-basis:130px} #minimap{display:none} #doldoc-preview{padding:14px} }
+
+  #gutter { min-width: 78px; }
 </style>
 </head>
 <body>
@@ -247,6 +292,13 @@
     <button id="btn-export" title="Download current buffer (Ctrl+S)">⬇ Export</button>
     <button id="btn-copy" title="Copy code">⧉ Copy</button>
     <button id="btn-find" title="Find & replace (Ctrl+F)">🔍</button>
+    <div class="sep hide-narrow"></div>
+    <button id="btn-debug" title="Debug with breakpoints (click gutter)">🐞 Debug</button>
+    <button id="btn-screen" title="Toggle Temple Screen 640×480">🖥 Screen</button>
+    <button id="btn-oracle" title="GodWords oracle">🔮 Oracle</button>
+    <button id="btn-doldoc" title="New/open DolDoc document">📜 DolDoc</button>
+    <button id="btn-symbols" title="Toggle symbol panel">☰ Symbols</button>
+    <button id="btn-share" title="Copy share link">🔗 Share</button>
     <div class="spacer"></div>
     <button id="btn-font-dec" title="Smaller font">A−</button>
     <button id="btn-font-inc" title="Bigger font">A+</button>
@@ -259,7 +311,7 @@
       <option value="rose">🌹 Rose</option>
     </select>
     <button id="btn-help" title="Keyboard shortcuts">?</button>
-    <input type="file" id="file-input" accept=".HC,.hc,.txt" hidden>
+    <input type="file" id="file-input" accept=".HC,.hc,.DD,.dd,.txt" hidden>
   </header>
 
   <nav id="tabbar" class="glass"></nav>
@@ -277,13 +329,38 @@
 
   <main id="main">
     <section id="editor-pane" class="glass">
+      <aside id="symbols"></aside>
       <div id="gutter"></div>
       <div id="code-wrap">
         <pre id="highlight" aria-hidden="true"><code id="highlight-code"></code></pre>
         <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"
                   aria-label="HolyC source code"></textarea>
+        <div id="debug-line-bar"></div>
         <div id="ac" class="glass" role="listbox"></div>
       </div>
+      <div id="doldoc-preview" aria-label="DolDoc preview"></div>
+      <canvas id="minimap" title="Minimap — click/drag to scroll"></canvas>
+    </section>
+
+    <section id="screen-pane" class="glass">
+      <div id="screen-head">
+        <span class="title">🖥 Temple Screen · 640×480 · 16 colors</span>
+        <span class="spacer"></span>
+        <button id="btn-screen-clear">Clear</button>
+        <button id="btn-screen-png">⬇ Save PNG</button>
+      </div>
+      <div id="screen-wrap"><canvas id="temple-screen" width="640" height="480"></canvas></div>
+    </section>
+
+    <section id="debug-pane" class="glass">
+      <div id="debug-head">
+        <span class="title">🐞 Debugger</span>
+        <button id="btn-debug-step" disabled>⏭ Step</button>
+        <button id="btn-debug-continue" disabled>▶ Continue</button>
+        <button id="btn-debug-stop" disabled>⏹ Stop</button>
+        <span id="debug-status">click line numbers to set breakpoints</span>
+      </div>
+      <div id="debug-vars"><span style="color:var(--muted)">Variables appear here when paused.</span></div>
     </section>
 
     <section id="console-pane" class="glass">
@@ -322,6 +399,9 @@
       <tr><td>Esc</td><td>Close popup / find bar / dialog</td></tr>
       <tr><td>Tab / Shift+Tab</td><td>Indent / dedent</td></tr>
       <tr><td>Double-click tab</td><td>Rename buffer</td></tr>
+      <tr><td>Click line number</td><td>Toggle breakpoint 🐞</td></tr>
+      <tr><td>Click ▾ / ▸ in gutter</td><td>Fold / unfold block ⋯</td></tr>
+      <tr><td>🔮 / 📜 / 🔗</td><td>Oracle · DolDoc · share link</td></tr>
     </table>
     <p style="margin-top:14px;color:var(--muted);font-size:13px">
       Snippets: type <b>fn</b>, <b>for</b>, <b>try</b>, <b>class</b> or <b>main</b> and accept the completion. 🕊️
@@ -402,7 +482,18 @@ const RUNTIME_FNS = [
   ["Wait","Wait(handle) — join thread"],["Sleep","Sleep(ms)"],
   ["GetChar","GetChar()"],["PutChar","PutChar(ch)"],["Exit","Exit(code)"],
   ["Abs","Abs(x)"],["Sqrt","Sqrt(x)"],["Sin","Sin(x)"],["Cos","Cos(x)"],
-  ["Rand","Rand()"],["except_argv","thrown value inside catch"],
+  ["Rand","Rand()"],["GrClear","GrClear(color) — Temple Screen"],["GrPlot","GrPlot(x, y, color)"],
+  ["GrLine","GrLine(x1, y1, x2, y2, color)"],["GrRect","GrRect(x, y, w, h, color)"],
+  ["GrCircle","GrCircle(x, y, r, color)"],["GrText","GrText(x, y, color, text)"],
+  ["Play","Play(\"C4 E4 G4\") — music"],["Beep","Beep(freq, ms)"],
+  ["GodWords","GodWords(n) — oracle 🔮"],["GodWord","GodWord() — one oracle word"],
+  ["BLACK","Temple color 0"],["BLUE","Temple color 1"],["GREEN","Temple color 2"],
+  ["CYAN","Temple color 3"],["RED","Temple color 4"],["PURPLE","Temple color 5"],
+  ["BROWN","Temple color 6"],["LTGRAY","Temple color 7"],["DKGRAY","Temple color 8"],
+  ["LTBLUE","Temple color 9"],["LTGREEN","Temple color 10"],["LTCYAN","Temple color 11"],
+  ["LTRED","Temple color 12"],["LTPURPLE","Temple color 13"],["YELLOW","Temple color 14"],
+  ["WHITE","Temple color 15"],
+  ["except_argv","thrown value inside catch"],
 ];
 const SNIPPETS = [
   ["fn","function", "U0 Name()\n{\n  \n}\n", 7],
@@ -414,6 +505,9 @@ const SNIPPETS = [
   ["class","class", "class Name\n{\n  I64 field;\n};\n", 11],
   ["spawn","Spawn thread", "I64 h = Spawn(Worker, 0);\nWait(h);\n", 16],
   ["print","Print", "Print(\"%lld\\n\", );\n", 16],
+  ["draw","Temple Screen drawing", "GrClear(BLACK);\nGrRect(40, 40, 200, 120, BLUE);\nGrCircle(320, 200, 60, YELLOW);\nGrText(48, 52, WHITE, \"Hello!\");\n", 0],
+  ["oracle","GodWords oracle", "GodWords(12);\n", 0],
+  ["music","Play notes", "Play(\"C4 E4 G4 C5\");\n", 0],
 ];
 
 /* ---------------- state ---------------- */
@@ -452,7 +546,7 @@ const TOKEN_RE = new RegExp([
   "(^[ \\t]*#[a-zA-Z]+[^\\n]*)",                               // 4 preprocessor
   "\\b(0[xX][0-9a-fA-F]+|\\d+\\.\\d+|\\d+)\\b",                 // 5 number
   "\\b(" + TYPES.join("|") + ")\\b",                           // 6 type
-  "\\b(" + KEYWORDS.join("|") + "|Spawn|Wait)\\b",             // 7 keyword
+  "\\b(" + KEYWORDS.join("|") + "|Spawn|Wait|BLACK|BLUE|GREEN|CYAN|RED|PURPLE|BROWN|LTGRAY|DKGRAY|LTBLUE|LTGREEN|LTCYAN|LTRED|LTPURPLE|YELLOW|WHITE)\\b",             // 7 keyword
   "\\b([A-Za-z_]\\w*)(?=\\s*\\()",                             // 8 function call
 ].join("|"), "gm");
 
@@ -545,7 +639,7 @@ function renderTabs() {
   state.tabs.forEach((t, i) => {
     const el = document.createElement("div");
     el.className = "tab" + (i === state.active ? " active" : "")
-      + (t.source !== t.saved ? " dirty" : "");
+      + (((typeof expandedOf === "function" ? expandedOf(t) : t.source)) !== t.saved ? " dirty" : "");
     el.innerHTML = '<span class="dot"></span><span></span><span class="close" title="Close">✕</span>';
     el.children[1].textContent = t.name;
     el.addEventListener("click", (e) => {
@@ -602,7 +696,7 @@ function toast(msg) {
 "use strict";
 /* ---------------- autocomplete ---------------- */
 function bufferSymbols() {
-  const src = codeEl.value, out = [];
+  const src = (typeof expandedSource === "function" ? expandedSource() : codeEl.value), out = [];
   const seen = new Set();
   const add = (name, kind) => {
     if (name && !seen.has(name)) { seen.add(name); out.push([name, kind, "in this buffer"]); }
@@ -712,6 +806,7 @@ codeEl.addEventListener("input", (e) => {
   else openAutocomplete(false);
 });
 codeEl.addEventListener("keydown", (e) => {
+  if (typeof foldGuard === "function" && foldGuard(e)) return;
   if (acOpen()) {
     if (e.key === "ArrowDown") { e.preventDefault(); acIndex = (acIndex + 1) % acItems.length; return renderAutocomplete(); }
     if (e.key === "ArrowUp") { e.preventDefault(); acIndex = (acIndex - 1 + acItems.length) % acItems.length; return renderAutocomplete(); }
@@ -852,12 +947,13 @@ async function runCode() {
   setOutput('<span class="meta-line">Compiling… 🛕</span>');
   const t0 = performance.now();
   try {
-    const r = await api("/api/run", { source: codeEl.value });
+    const r = await api("/api/run", { source: (typeof runnableSource === "function" ? runnableSource() : codeEl.value) });
     const ms = Math.round(performance.now() - t0);
     let html = "";
-    if (r.stdout) html += escapeHtml(r.stdout);
+    const plainOut = (typeof processOsc === "function" ? processOsc(r.stdout || "") : (r.stdout || ""));
+    if (plainOut) html += escapeHtml(plainOut);
     if (r.stderr) html += '<span class="stderr">' + escapeHtml(r.stderr) + "</span>";
-    if (!r.stdout && !r.stderr)
+    if (!plainOut && !r.stderr)
       html = '<span class="meta-line">(no output)</span>';
     const verdict = r.ok
       ? '<span class="ok-line">✓ exit ' + r.exit_code + "</span>"
@@ -876,8 +972,11 @@ async function runCode() {
   }
 }
 async function runCheck(silent) {
+  if (typeof isDolDoc === "function" && isDolDoc()) {
+    diagnostics = []; renderEditor(); renderProblems(); return;
+  }
   try {
-    const r = await api("/api/check", { source: codeEl.value });
+    const r = await api("/api/check", { source: (typeof expandedSource === "function" ? expandedSource() : codeEl.value) });
     diagnostics = Array.isArray(r.diagnostics) ? r.diagnostics : [];
     setConnected(true);
   } catch (err) {
@@ -947,20 +1046,20 @@ $("file-input").addEventListener("change", async (e) => {
   toast("Imported " + file.name + " ⬆");
 });
 function exportBuffer() {
-  const blob = new Blob([codeEl.value], { type: "text/plain;charset=utf-8" });
+  const blob = new Blob([(typeof expandedSource === "function" ? expandedSource() : codeEl.value)], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = tab().name || "untitled.HC";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  tab().saved = codeEl.value;
+  tab().saved = (typeof expandedSource === "function" ? expandedSource() : codeEl.value);
   renderTabs(); persist();
   toast("Exported " + a.download + " ⬇");
 }
 $("btn-export").addEventListener("click", exportBuffer);
 $("btn-copy").addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(codeEl.value);
+    await navigator.clipboard.writeText(typeof expandedSource === "function" ? expandedSource() : codeEl.value);
     toast("Code copied ⧉");
   } catch (err) {
     codeEl.select();
@@ -1106,6 +1205,701 @@ loadHealth();
 loadExamples();
 runCheck(true);
 codeEl.focus();
+</script>
+<script>
+
+"use strict";
+/* =====================================================================
+   holycc 11.0 editor additions: Temple Screen graphics, music, oracle,
+   DolDoc, visual debugger, minimap, folding, symbols, share links.
+
+   FOLDING MODEL (lossless placeholder approach):
+   Folding a brace block keeps the opening line and closing line visible
+   and replaces the hidden middle lines in the textarea with ONE
+   placeholder comment line:  // ⋯ N folded lines [holycc-fold:ID]
+   The hidden text lives in tab.folded[ID] (persisted in localStorage).
+   expandedSource() splices placeholders back to the original text and
+   is used for run / check / export / copy / share / symbols / debug,
+   so a folded buffer can never corrupt what is compiled or saved.
+   Placeholder lines are edit-guarded (typing on them is refused with a
+   toast; click the ▸ gutter marker to unfold). If a placeholder is
+   somehow deleted (e.g. select-all + delete), expandedSource appends
+   the orphaned text at the end inside a block comment rather than
+   silently dropping code, and a toast warns once.
+   ===================================================================== */
+const PALETTE = ["#000000","#0000AA","#00AA00","#00AAAA","#AA0000","#AA00AA",
+  "#AA5500","#AAAAAA","#555555","#5555FF","#55FF55","#55FFFF","#FF5555",
+  "#FF55FF","#FFFF55","#FFFFFF"];
+const COLOR_NAMES = {BLACK:0,BLUE:1,GREEN:2,CYAN:3,RED:4,PURPLE:5,MAGENTA:5,
+  BROWN:6,LTGRAY:7,DKGRAY:8,LTBLUE:9,LTGREEN:10,LTCYAN:11,LTRED:12,
+  LTPURPLE:13,YELLOW:14,WHITE:15};
+const FOLD_RE = /\[holycc-fold:([A-Za-z0-9-]+)\]/;
+const isDolDoc = () => /\.dd$/i.test(tab().name || "");
+
+/* ---------------- folding / canonical source ---------------- */
+function expandedOf(t) {
+  const folded = t.folded || {};
+  const used = new Set();
+  const out = (t.source || "").split("\n").map((line) => {
+    const m = line.match(FOLD_RE);
+    if (m && folded[m[1]] !== undefined) { used.add(m[1]); return folded[m[1]]; }
+    return line;
+  }).join("\n");
+  const orphans = Object.keys(folded).filter((id) => !used.has(id));
+  if (!orphans.length) return out;
+  if (!t._orphanWarned) { t._orphanWarned = true;
+    setTimeout(() => toast("⚠ A fold placeholder was removed — hidden code kept at end of file"), 0); }
+  return out + "\n/* holycc: recovered folded code (placeholder was deleted)\n" +
+    orphans.map((id) => folded[id]).join("\n") + "\n*/\n";
+}
+function expandedSource() { tab().source = codeEl.value; return expandedOf(tab()); }
+function runnableSource() {
+  const src = expandedSource();
+  if (!isDolDoc()) return src;
+  const blocks = [...src.matchAll(/```holyc\n([\s\S]*?)```/g)].map((m) => m[1]);
+  return blocks.length ? blocks.join("\n") : src;
+}
+/* visible line (1-based) -> canonical line (1-based); placeholder spans its hidden lines */
+function lineMap() {
+  const folded = tab().folded || {};
+  const map = []; let canon = 1;
+  for (const line of codeEl.value.split("\n")) {
+    map.push(canon);
+    const m = line.match(FOLD_RE);
+    canon += (m && folded[m[1]] !== undefined) ? folded[m[1]].split("\n").length : 1;
+  }
+  return map;
+}
+function canonicalToVisible(canonLine) {
+  const map = lineMap();
+  let best = 1;
+  for (let i = 0; i < map.length; i++) { if (map[i] <= canonLine) best = i + 1; else break; }
+  return best;
+}
+function foldableRanges() {
+  // returns Map startVisibleLine -> endVisibleLine (closing brace line)
+  const lines = codeEl.value.split("\n");
+  const ranges = new Map(); const stack = [];
+  lines.forEach((line, i) => {
+    const stripped = line.replace(/"(?:\\.|[^"\\])*"/g, '""')
+                         .replace(/'(?:\\.|[^'\\])*'/g, "''")
+                         .replace(/\/\/.*$/, "");
+    for (const ch of stripped) {
+      if (ch === "{") stack.push(i + 1);
+      else if (ch === "}") { const s = stack.pop(); if (s && i + 1 > s + 1) ranges.set(s, i + 1); }
+    }
+  });
+  return ranges;
+}
+function toggleFold(vline) {
+  const lines = codeEl.value.split("\n");
+  const line = lines[vline - 1] || "";
+  const fm = line.match(FOLD_RE);
+  if (fm) { // unfold
+    const hidden = (tab().folded || {})[fm[1]];
+    if (hidden === undefined) return;
+    lines.splice(vline - 1, 1, ...hidden.split("\n"));
+    delete tab().folded[fm[1]];
+    codeEl.value = lines.join("\n");
+    onEdit(); return;
+  }
+  const end = foldableRanges().get(vline);
+  if (!end || end - vline < 2) return;
+  const hidden = lines.slice(vline, end - 1); // between { line and } line
+  if (!hidden.length) return;
+  tab().folded = tab().folded || {};
+  const id = Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
+  tab().folded[id] = hidden.join("\n");
+  lines.splice(vline, hidden.length,
+    "  // ⋯ " + hidden.length + " folded lines [holycc-fold:" + id + "]");
+  codeEl.value = lines.join("\n");
+  onEdit();
+}
+/* placeholder edit guard (called first from the editor keydown handler) */
+function foldGuard(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  const pos = codeEl.selectionStart;
+  const vline = codeEl.value.slice(0, pos).split("\n").length;
+  const line = codeEl.value.split("\n")[vline - 1] || "";
+  if (!FOLD_RE.test(line)) return false;
+  if (e.key.length === 1 || ["Backspace","Delete","Enter","Tab"].includes(e.key)) {
+    e.preventDefault();
+    toast("Folded region — click ▸ in the gutter to unfold ⋯");
+    return true;
+  }
+  return false;
+}
+
+/* ---------------- breakpoints ---------------- */
+function breakpoints() { tab().breakpoints = tab().breakpoints || []; return tab().breakpoints; }
+function toggleBreakpoint(vline) {
+  const canon = lineMap()[vline - 1] || vline;
+  const bps = breakpoints();
+  const i = bps.indexOf(canon);
+  if (i >= 0) bps.splice(i, 1); else bps.push(canon);
+  persist(); renderEditor();
+}
+gutterEl.addEventListener("click", (e) => {
+  const ln = e.target.closest(".ln");
+  if (!ln) return;
+  const vline = Number(ln.dataset.vline);
+  if (!vline) return;
+  if (e.target.classList.contains("fold")) toggleFold(vline);
+  else toggleBreakpoint(vline);
+});
+
+/* ---------------- Temple Screen graphics + music ---------------- */
+const screenPane = $("screen-pane"), screenCanvas = $("temple-screen");
+const sctx = screenCanvas.getContext("2d");
+function clearScreen(color) {
+  sctx.fillStyle = PALETTE[color & 15] || "#000";
+  sctx.fillRect(0, 0, 640, 480);
+}
+clearScreen(0);
+function showScreen() { screenPane.classList.add("open"); $("btn-screen").classList.add("toggled"); }
+$("btn-screen").addEventListener("click", () => {
+  const open = screenPane.classList.toggle("open");
+  $("btn-screen").classList.toggle("toggled", open);
+});
+$("btn-screen-clear").addEventListener("click", () => clearScreen(0));
+$("btn-screen-png").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = screenCanvas.toDataURL("image/png");
+  a.download = "temple-screen.png"; a.click();
+  toast("Saved temple-screen.png 🖼");
+});
+let audioCtx = null;
+function ensureAudio() {
+  if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+document.addEventListener("pointerdown", ensureAudio, { once: true });
+function tone(freq, start, dur, type) {
+  const ctx = ensureAudio(); if (!ctx || !freq) return;
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = type || "triangle"; osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(start); osc.stop(start + dur + 0.05);
+}
+const NOTE_BASE = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+function playNotes(notes) {
+  const ctx = ensureAudio(); if (!ctx) return;
+  let t = ctx.currentTime + 0.03;
+  for (const tok of String(notes).split(/[\s,]+/).filter(Boolean)) {
+    if (/^[Rr-](?::([\d.]+))?$/.test(tok)) {
+      t += 0.42 * (parseFloat(tok.split(":")[1]) || 1); continue;
+    }
+    const m = tok.match(/^([A-Ga-g])(#|b)?(\d)(?::([\d.]+))?$/);
+    if (!m) continue;
+    let semi = NOTE_BASE[m[1].toUpperCase()] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
+    const midi = 12 * (Number(m[3]) + 1) + semi;
+    const dur = 0.42 * (parseFloat(m[4]) || 1);
+    tone(440 * Math.pow(2, (midi - 69) / 12), t, Math.max(0.08, dur * 0.92));
+    t += dur;
+  }
+}
+function handleGraphics(cmd, args) {
+  const n = (i) => Math.round(Number(args[i]) || 0);
+  const col = (i) => PALETTE[n(i) & 15];
+  switch (cmd) {
+    case "clear": showScreen(); clearScreen(n(0)); break;
+    case "plot": showScreen(); sctx.fillStyle = col(2); sctx.fillRect(n(0), n(1), 1, 1); break;
+    case "line": showScreen(); sctx.strokeStyle = col(4); sctx.lineWidth = 1;
+      sctx.beginPath(); sctx.moveTo(n(0) + .5, n(1) + .5); sctx.lineTo(n(2) + .5, n(3) + .5); sctx.stroke(); break;
+    case "rect": showScreen(); sctx.fillStyle = col(4); sctx.fillRect(n(0), n(1), n(2), n(3)); break;
+    case "circle": showScreen(); sctx.fillStyle = col(3);
+      sctx.beginPath(); sctx.arc(n(0), n(1), Math.abs(n(2)), 0, Math.PI * 2); sctx.fill(); break;
+    case "text": showScreen(); sctx.fillStyle = col(2);
+      sctx.font = "14px ui-monospace, monospace"; sctx.textBaseline = "top";
+      sctx.fillText(args.slice(3).join(";"), n(0), n(1)); break;
+    case "play": playNotes(args.join(";")); break;
+    case "beep": { const ctx = ensureAudio();
+      if (ctx) tone(Number(args[0]) || 440, ctx.currentTime + 0.02,
+                    Math.max(0.03, (Number(args[1]) || 200) / 1000), "square"); break; }
+  }
+}
+/* Strip OSC holycc sequences from stdout, acting on each; returns plain text. */
+function processOsc(text) {
+  if (!text) return "";
+  return String(text).replace(/\x1b\]holycc;([^\x07]*)\x07/g, (_, body) => {
+    const parts = body.split(";");
+    handleGraphics(parts[0], parts.slice(1));
+    return "";
+  });
+}
+
+/* ---------------- oracle ---------------- */
+const ORACLE_WORDS = ("temple blessing covenant pilgrim altar scripture psalm "
+  + "shepherd lantern harvest vineyard cornerstone cornerstone mercy grace "
+  + "thunder cedar olive pomegranate wilderness tabernacle cherubim seraphim "
+  + "prophet disciple apostle martyr hermit monastery cloister reliquary "
+  + "chalice incense myrrh frankincense anoint consecrate sanctify redeem "
+  + "salvation resurrection ascension revelation apocalypse genesis exodus "
+  + "leviticus deuteronomy lamentation ecclesiastes proverb parable miracle "
+  + "baptism communion absolution penance pilgrimage crusade cathedral "
+  + "basilica chapel shrine sanctuary nave transept apse cloister spire "
+  + "belfry stained glass mosaic fresco iconostasis altarpiece triptych "
+  + "illuminated manuscript vellum parchment scroll codex palimpsest").split(/\s+/);
+$("btn-oracle").addEventListener("click", async () => {
+  ensureAudio();
+  setOutput('<span class="meta-line">🔮 Consulting the oracle…</span>');
+  try {
+    const r = await api("/api/run", { source: "I32 main()\n{\n  GodWords(12);\n  return 0;\n}\n" });
+    const text = processOsc(r.stdout || "").trim();
+    if (!r.ok || !text) throw new Error(r.stderr || "empty");
+    setOutput('<span class="oracle">🔮 ' + escapeHtml(text) + "</span>", "oracle · GodWords(12)");
+    setConnected(true);
+  } catch (err) {
+    const words = Array.from({ length: 12 },
+      () => ORACLE_WORDS[Math.floor(Math.random() * ORACLE_WORDS.length)]);
+    setOutput('<span class="oracle">🔮 ' + escapeHtml(words.join(" ")) + "</span>",
+      "oracle · local fallback (server offline)");
+  }
+});
+
+/* ---------------- DolDoc ---------------- */
+const WELCOME_DD = `# 🛕 Welcome to DolDoc
+
+$CT$*hypertext, the TempleOS way* ✝️
+
+DolDoc mixes **bold**, *italic*, [links](https://templeos.org) and
+$LK,"TempleOS links","https://templeos.org"$ with color:
+$FG,LTRED$red$FG$ $FG,YELLOW$yellow$FG$ $FG,LTGREEN$green$FG$ $FG,LTCYAN$cyan$FG$ — all sixteen Temple colors.
+
+$HR$
+
+## 🎨 A sprite
+
+Rows of hex digits 0-9A-F, one Temple color per pixel:
+
+\`\`\`sprite
+0000FFFF0000
+00FF....FF00
+0F..FFFF..F0
+0F.FFFFFF.F0
+00FF....FF00
+0000FFFF0000
+\`\`\`
+
+## ▶ Live HolyC
+
+Code blocks run through the real compiler:
+
+\`\`\`holyc
+I32 main()
+{
+  GrClear(BLACK);
+  GrRect(40, 40, 220, 140, BLUE);
+  GrCircle(320, 200, 70, YELLOW);
+  GrText(48, 52, WHITE, "Hello from DolDoc!");
+  GodWords(6);
+  return 0;
+}
+\`\`\`
+
+$CT$🕊️ *Edit this document — the preview updates live.* 🕊️
+`;
+let doldocBlocks = [];
+function ddInline(s) {
+  let out = escapeHtml(s);
+  out = out.replace(/\$LK,"([^"]*?)","([^"]*?)"\$/g, (m, t, u) => {
+    const url = u.replace(/&amp;/g, "&");
+    return /^(https?:|#)/i.test(url)
+      ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + t + "</a>" : t;
+  });
+  out = out.replace(/\[([^\]]+)\]\((https?:[^)\s]+|#[^)\s]*)\)/g,
+    '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  out = out.replace(/\$FG,([A-Z]+)\$/g, (m, name) =>
+    COLOR_NAMES[name] !== undefined
+      ? '<span style="color:' + PALETTE[COLOR_NAMES[name]] + '">' : "");
+  out = out.replace(/\$FG\$/g, "</span>");
+  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  const opens = (out.match(/<span style="color:/g) || []).length;
+  const closes = (out.match(/<\/span>/g) || []).length;
+  if (opens > closes) out += "</span>".repeat(opens - closes);
+  return out;
+}
+function renderDolDoc() {
+  const pane = $("doldoc-preview");
+  if (!isDolDoc()) { pane.classList.remove("open"); return; }
+  pane.classList.add("open");
+  const src = expandedSource();
+  doldocBlocks = [];
+  const lines = src.split("\n");
+  let html = "", i = 0, para = [];
+  const flush = () => { if (para.length) { html += "<p>" + para.map(ddInline).join("<br>") + "</p>"; para = []; } };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^```(sprite|holyc)\s*$/);
+    if (fence) {
+      flush();
+      const body = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
+      i++; // closing fence
+      if (fence[1] === "sprite") {
+        html += '<canvas class="sprite" data-rows="' +
+          escapeHtml(body.join("/")) + '"></canvas>';
+      } else {
+        const idx = doldocBlocks.push(body.join("\n")) - 1;
+        html += '<pre class="dd-code">' + escapeHtml(body.join("\n")) + "</pre>" +
+          '<button class="dd-run primary" data-block="' + idx + '">▶ Run</button>' +
+          '<div class="dd-out" id="dd-out-' + idx + '"></div>';
+      }
+      continue;
+    }
+    if (/^\s*\$HR\$\s*$/.test(line)) { flush(); html += "<hr>"; i++; continue; }
+    if (/^#\s+/.test(line)) { flush(); html += "<h1>" + ddInline(line.replace(/^#\s+/, "")) + "</h1>"; i++; continue; }
+    if (/^##\s+/.test(line)) { flush(); html += "<h2>" + ddInline(line.replace(/^##\s+/, "")) + "</h2>"; i++; continue; }
+    if (/^\$CT\$/.test(line)) { flush();
+      html += '<p class="ct">' + ddInline(line.replace(/^\$CT\$/, "")) + "</p>"; i++; continue; }
+    if (!line.trim()) { flush(); i++; continue; }
+    para.push(line); i++;
+  }
+  flush();
+  pane.innerHTML = html;
+  pane.querySelectorAll("canvas.sprite").forEach((cv) => {
+    const rows = cv.dataset.rows.split("/");
+    const w = Math.max(...rows.map((r) => r.length), 1), h = rows.length;
+    const scale = Math.max(4, Math.min(24, Math.floor(320 / w)));
+    cv.width = w; cv.height = h;
+    cv.style.width = (w * scale) + "px"; cv.style.height = (h * scale) + "px";
+    const ctx = cv.getContext("2d");
+    rows.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === "." || ch === " ") return;
+      const v = parseInt(ch, 16);
+      if (!Number.isNaN(v)) { ctx.fillStyle = PALETTE[v]; ctx.fillRect(x, y, 1, 1); }
+    }));
+  });
+}
+$("doldoc-preview").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".dd-run");
+  if (!btn) return;
+  ensureAudio();
+  const idx = Number(btn.dataset.block);
+  const out = $("dd-out-" + idx);
+  btn.disabled = true; if (out) out.textContent = "Compiling… 🛕";
+  try {
+    const r = await api("/api/run", { source: doldocBlocks[idx] });
+    const text = processOsc(r.stdout || "");
+    if (out) out.textContent = (text + (r.stderr || "")).trim() ||
+      ("exit " + r.exit_code);
+    setConnected(true);
+  } catch (err) {
+    if (out) out.textContent = "Server unreachable — is `holycc editor` running?";
+    setConnected(false);
+  } finally { btn.disabled = false; }
+});
+$("btn-doldoc").addEventListener("click", () => {
+  const existing = state.tabs.findIndex((t) => t.name === "welcome.DD");
+  if (existing >= 0) switchTab(existing);
+  else newTab("welcome.DD", WELCOME_DD);
+  toast("📜 DolDoc — edit left, preview right");
+});
+
+/* ---------------- visual debugger ---------------- */
+let debugSession = null, debugTimer = null, debugLine = null, debugShownLine = null;
+function debugUi(running, paused) {
+  $("debug-pane").classList.toggle("open", !!debugSession || running);
+  $("btn-debug-step").disabled = !paused;
+  $("btn-debug-continue").disabled = !paused;
+  $("btn-debug-stop").disabled = !debugSession;
+  $("btn-debug").disabled = !!debugSession;
+}
+function appendConsole(html) {
+  showConsoleTab("output");
+  const body = $("console-body");
+  body.innerHTML += html;
+  body.scrollTop = body.scrollHeight;
+}
+async function startDebug() {
+  ensureAudio();
+  if (isDolDoc()) { toast("Debugger needs a .HC buffer 🐞"); return; }
+  $("debug-pane").classList.add("open");
+  $("debug-status").textContent = "compiling with debug info…";
+  $("debug-vars").innerHTML = '<span style="color:var(--muted)">—</span>';
+  try {
+    const r = await api("/api/debug/start",
+      { source: expandedSource(), breakpoints: breakpoints().slice() });
+    if (!r.ok) {
+      $("debug-status").textContent = "compile error";
+      setOutput('<span class="stderr">' + escapeHtml(r.stderr || "debug compile failed") + "</span>");
+      debugSession = null; debugUi(false, false); return;
+    }
+    debugSession = r.session;
+    setOutput('<span class="meta-line">🐞 Debug session started' +
+      (breakpoints().length ? " · breakpoints on line " + breakpoints().join(", ") : " · no breakpoints (click gutter to add)") +
+      "</span>\n");
+    debugUi(true, false);
+    clearInterval(debugTimer);
+    debugTimer = setInterval(pollDebug, 150);
+    pollDebug();
+  } catch (err) {
+    $("debug-status").textContent = "server unreachable";
+    setConnected(false); debugSession = null; debugUi(false, false);
+  }
+}
+async function pollDebug() {
+  if (!debugSession) return;
+  let r;
+  try { r = await api("/api/debug/poll?session=" + encodeURIComponent(debugSession)); }
+  catch (err) { return; }
+  if (!r.ok) { endDebug("session lost"); return; }
+  if (r.stdout) appendConsole(escapeHtml(processOsc(r.stdout)));
+  for (const ev of r.events || []) handleGraphics(ev.cmd, ev.args || []);
+  debugLine = r.paused ? r.line : null;
+  if (r.paused && r.line) {
+    $("debug-status").textContent = "⏸ paused at line " + r.line;
+    if (debugShownLine !== r.line) { debugShownLine = r.line; gotoLine(r.line, 1); }
+    const vars = r.vars || [];
+    $("debug-vars").innerHTML = vars.length
+      ? "<table>" + vars.map((v) => "<tr><td>" + escapeHtml(String(v.name)) +
+          "</td><td>" + escapeHtml(String(v.value)) + "</td></tr>").join("") + "</table>"
+      : '<span style="color:var(--muted)">no variables in scope</span>';
+  } else if (r.running) {
+    $("debug-status").textContent = "▶ running…";
+  }
+  debugUi(r.running, r.paused);
+  renderEditor();
+  if (!r.running) {
+    appendConsole('<span class="' + (r.exit_code === 0 ? "ok-line" : "stderr") +
+      '">🐞 debug session ended · exit ' + r.exit_code + "</span>\n");
+    endDebug("exited · code " + r.exit_code);
+  }
+}
+function endDebug(status) {
+  clearInterval(debugTimer); debugTimer = null;
+  debugSession = null; debugLine = null; debugShownLine = null;
+  $("debug-status").textContent = status || "";
+  debugUi(false, false);
+  $("debug-pane").classList.add("open");
+  renderEditor();
+}
+async function debugCommand(command) {
+  if (!debugSession) return;
+  try {
+    await api("/api/debug/command", { session: debugSession, command });
+    if (command === "quit") { endDebug("stopped"); return; }
+    debugLine = null; debugShownLine = null; debugUi(true, false); renderEditor();
+    pollDebug();
+  } catch (err) { toast("Debug command failed"); }
+}
+$("btn-debug").addEventListener("click", startDebug);
+$("btn-debug-step").addEventListener("click", () => debugCommand("step"));
+$("btn-debug-continue").addEventListener("click", () => debugCommand("continue"));
+$("btn-debug-stop").addEventListener("click", () => debugCommand("quit"));
+
+/* ---------------- minimap ---------------- */
+const minimap = $("minimap");
+let minimapQueued = false;
+function drawMinimap() {
+  if (minimapQueued) return;
+  minimapQueued = true;
+  requestAnimationFrame(() => {
+    minimapQueued = false;
+    const rect = minimap.getBoundingClientRect();
+    if (!rect.height) return;
+    const dpr = window.devicePixelRatio || 1;
+    minimap.width = rect.width * dpr; minimap.height = rect.height * dpr;
+    const ctx = minimap.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const lines = codeEl.value.split("\n");
+    const lh = Math.max(2, Math.min(5, rect.height / Math.max(lines.length, 1)));
+    const cs = getComputedStyle(document.documentElement);
+    const colors = { kw: cs.getPropertyValue("--tok-kw"), com: cs.getPropertyValue("--tok-com"),
+      pre: cs.getPropertyValue("--tok-pre"), str: cs.getPropertyValue("--tok-str"),
+      base: cs.getPropertyValue("--muted") };
+    lines.forEach((line, i) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const indent = line.length - line.trimStart().length;
+      ctx.fillStyle = trimmed.startsWith("//") || trimmed.startsWith("/*") ? colors.com
+        : trimmed.startsWith("#") ? colors.pre
+        : /^(if|else|while|for|return|try|catch|class|switch)\b/.test(trimmed) ? colors.kw
+        : trimmed.includes('"') ? colors.str : colors.base;
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(4 + indent * 1.6, i * lh, Math.min(rect.width - 8, trimmed.length * 1.7), Math.max(1.4, lh - 1));
+    });
+    ctx.globalAlpha = 1;
+    const total = Math.max(codeEl.scrollHeight, 1);
+    const viewH = rect.height * (codeEl.clientHeight / total);
+    const viewY = rect.height * (codeEl.scrollTop / total);
+    ctx.strokeStyle = cs.getPropertyValue("--accent");
+    ctx.fillStyle = "rgba(255,214,10,.10)";
+    ctx.fillRect(0, viewY, rect.width, viewH);
+    ctx.strokeRect(0.5, viewY + 0.5, rect.width - 1, Math.max(viewH - 1, 4));
+  });
+}
+function minimapJump(e) {
+  const rect = minimap.getBoundingClientRect();
+  const ratio = (e.clientY - rect.top) / rect.height;
+  codeEl.scrollTop = ratio * codeEl.scrollHeight - codeEl.clientHeight / 2;
+  syncScroll(); drawMinimap();
+}
+minimap.addEventListener("pointerdown", (e) => {
+  minimapJump(e);
+  const move = (ev) => minimapJump(ev);
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+});
+codeEl.addEventListener("scroll", drawMinimap);
+addEventListener("resize", drawMinimap);
+
+/* ---------------- symbol panel ---------------- */
+function parseSymbols() {
+  const lines = expandedSource().split("\n");
+  const out = [];
+  lines.forEach((line, i) => {
+    let m;
+    if ((m = line.match(/^\s*(?:U0|I8|U8|I16|U16|I32|U32|I64|U64|F64|Bool)\s+\*?\s*([A-Za-z_]\w*)\s*\(/)))
+      out.push({ name: m[1], kind: "ƒ", line: i + 1 });
+    else if ((m = line.match(/^\s*class\s+([A-Za-z_]\w*)/)))
+      out.push({ name: m[1], kind: "⬢", line: i + 1 });
+    else if ((m = line.match(/^(?:U0|I8|U8|I16|U16|I32|U32|I64|U64|F64|Bool)\s+\*?\s*([A-Za-z_]\w*)\s*(?:=|;|\[)/)))
+      out.push({ name: m[1], kind: "◆", line: i + 1 });
+  });
+  return out;
+}
+function renderSymbols() {
+  const pane = $("symbols");
+  if (!pane.classList.contains("open")) return;
+  const syms = parseSymbols();
+  pane.innerHTML = "<h3>Symbols</h3>" + (syms.length ? "" :
+    '<div class="sym" style="color:var(--muted)">none yet</div>');
+  for (const s of syms) {
+    const el = document.createElement("div");
+    el.className = "sym";
+    el.innerHTML = "<span></span><span></span><span class='ln-no'></span>";
+    el.children[0].textContent = s.kind;
+    el.children[1].textContent = s.name;
+    el.children[2].textContent = s.line;
+    el.title = "Go to line " + s.line;
+    el.addEventListener("click", () => gotoLine(s.line, 1));
+    pane.appendChild(el);
+  }
+}
+$("btn-symbols").addEventListener("click", () => {
+  const open = $("symbols").classList.toggle("open");
+  $("btn-symbols").classList.toggle("toggled", open);
+  renderSymbols(); drawMinimap();
+});
+
+/* ---------------- share link ---------------- */
+function b64urlEncode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64urlDecode(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+$("btn-share").addEventListener("click", async () => {
+  const url = location.origin + location.pathname + "#code=" +
+    b64urlEncode(expandedSource()) + "&name=" + encodeURIComponent(tab().name);
+  try { await navigator.clipboard.writeText(url); toast("🔗 Share link copied"); }
+  catch (err) { prompt("Copy your share link:", url); }
+});
+(function loadShared() {
+  if (!location.hash.includes("code=")) return;
+  try {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const source = b64urlDecode(params.get("code"));
+    const name = params.get("name") || "shared.HC";
+    history.replaceState(null, "", location.pathname + location.search);
+    newTab(name, source);
+    toast("🔗 Opened shared buffer " + name);
+  } catch (err) { toast("Share link could not be decoded"); }
+})();
+
+/* ---------------- hooks into existing editor ---------------- */
+const _renderEditor = renderEditor;
+renderEditor = function () {
+  _renderEditor();
+  // decorate gutter: fold markers, breakpoint dots, debug line
+  const ranges = foldableRanges();
+  const map = lineMap();
+  const bps = new Set(breakpoints());
+  [...gutterEl.children].forEach((ln, i) => {
+    const vline = i + 1;
+    ln.dataset.vline = vline;
+    const text = codeEl.value.split("\n")[i] || "";
+    const marker = FOLD_RE.test(text) ? "▸" : (ranges.has(vline) ? "▾" : "");
+    ln.innerHTML = '<span class="fold">' + marker + "</span>" + vline +
+      '<span class="bp"></span>';
+    ln.classList.toggle("has-bp", bps.has(map[i]));
+    ln.classList.toggle("debug-cur",
+      debugLine !== null && canonicalToVisible(debugLine) === vline);
+    ln.title = "Click: breakpoint · ▾/▸: fold";
+  });
+  // debug current-line bar over the code
+  const bar = $("debug-line-bar");
+  if (debugLine !== null) {
+    const vline = canonicalToVisible(debugLine);
+    const lineH = state.fontSize * 1.55;
+    bar.style.display = "block";
+    bar.style.top = (16 + (vline - 1) * lineH - codeEl.scrollTop) + "px";
+    bar.style.height = lineH + "px";
+  } else bar.style.display = "none";
+  drawMinimap();
+};
+const _onEdit = onEdit;
+let ddTimer = null;
+onEdit = function () {
+  _onEdit();
+  renderSymbols();
+  clearTimeout(ddTimer);
+  ddTimer = setTimeout(renderDolDoc, 200);
+};
+const _switchTab = switchTab;
+switchTab = function (i) {
+  _switchTab(i);
+  renderSymbols(); renderDolDoc(); drawMinimap();
+};
+const _closeTab = closeTab;
+closeTab = function (i) {
+  _closeTab(i);
+  renderSymbols(); renderDolDoc(); drawMinimap();
+};
+$("theme").addEventListener("change", () => setTimeout(drawMinimap, 50));
+const _gotoLine = gotoLine;
+gotoLine = function (canonLine, col) {
+  _gotoLine(canonicalToVisible(canonLine), col);
+};
+/* run/check/export/copy already patched to expandedSource() in source;
+   DolDoc buffers skip type-check (preview instead). */
+const _runCheck = runCheck;
+runCheck = async function (silent) {
+  if (isDolDoc()) { diagnostics = []; renderEditor(); renderProblems(); return; }
+  return _runCheck(silent);
+};
+$("btn-run").addEventListener("click", ensureAudio);
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") ensureAudio();
+});
+/* welcome.DD in examples fallback */
+FALLBACK_EXAMPLES.push({ name: "welcome.DD", source: WELCOME_DD });
+setTimeout(() => {
+  const sel = $("examples");
+  const texts = [...sel.options].map((o) => o.textContent);
+  if (texts.includes("exceptions") && !texts.includes("welcome.DD")) {
+    const opt = document.createElement("option");
+    opt.value = String(FALLBACK_EXAMPLES.length - 1);
+    opt.textContent = "welcome.DD";
+    sel.appendChild(opt);
+  }
+}, 600);
+renderEditor(); renderSymbols(); renderDolDoc(); drawMinimap();
+</script>
+
 </script>
 </body>
 </html>

@@ -95,7 +95,10 @@ fn print_wrapped(chunk: &str) -> Option<String> {
     let [TopLevel::Fn(main)] = program.as_slice() else {
         return None;
     };
-    let [StmtKind::ExprStmt(expr)] = main.body.as_slice() else {
+    let [stmt] = main.body.as_slice() else {
+        return None;
+    };
+    let StmtKind::ExprStmt(expr) = &stmt.kind else {
         return None;
     };
     match expr {

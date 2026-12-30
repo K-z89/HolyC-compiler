@@ -33,6 +33,8 @@ pub enum Tok {
     KwTry,
     KwCatch,
     KwThrow,
+    KwLock,
+    KwAsm,
 
     // builtin types (HolyC's signature type-naming convention)
     TyU0,
@@ -430,6 +432,8 @@ impl<'a> Lexer<'a> {
             "try" => Tok::KwTry,
             "catch" => Tok::KwCatch,
             "throw" => Tok::KwThrow,
+            "lock" => Tok::KwLock,
+            "asm" => Tok::KwAsm,
             "U0" => Tok::TyU0,
             "U8" => Tok::TyU8,
             "U16" => Tok::TyU16,

@@ -38,6 +38,11 @@ pub struct ClassDecl {
     pub name: String,
     pub fields: Vec<Field>,
     pub is_union: bool,
+    /// Single inheritance: `class Child : Parent { ... };`. The child's C
+    /// struct starts with the parent's fields (flattened, recursively), so
+    /// `child.parent_field` works and a `Child *` is layout-compatible with
+    /// `Parent *` (the parent fields form a prefix of the child).
+    pub parent: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +113,14 @@ pub enum StmtKind {
     },
     /// `throw(expr);`, or bare `throw;` to rethrow the current exception.
     Throw(Option<Expr>),
+    /// TempleOS-style `lock { ... }` (or `lock stmt;`): the body runs while
+    /// holding a single global recursive mutex, so `Spawn` threads cannot
+    /// interleave inside it. Nesting `lock` in the same thread is allowed.
+    Lock(Vec<Stmt>),
+    /// `asm { "nop" "ret" }`: GNU inline-assembly passthrough. Each string is
+    /// emitted as one `__asm__ volatile("...")` on x86_64/aarch64 and as a
+    /// no-op elsewhere. This is not a TempleOS assembler.
+    Asm(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,7 +181,33 @@ pub enum BinOp {
     Pow, // HolyC backtick operator: 2`10 == 1024
 }
 
-/// Statement node. Alias of [`StmtKind`] so signatures stay stable.
-pub type Stmt = StmtKind;
+/// Statement node: the statement itself plus its 1-based HolyC source line
+/// (0 when synthesized by a pass or a test). The line feeds the debugger
+/// instrumentation (`GenOptions::debug`); it does not affect normal codegen.
+/// Derefs to [`StmtKind`] so read-only inspection stays terse.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub line: u32,
+}
+
+impl Stmt {
+    pub fn new(kind: StmtKind, line: u32) -> Self {
+        Stmt { kind, line }
+    }
+}
+
+impl From<StmtKind> for Stmt {
+    fn from(kind: StmtKind) -> Self {
+        Stmt { kind, line: 0 }
+    }
+}
+
+impl std::ops::Deref for Stmt {
+    type Target = StmtKind;
+    fn deref(&self) -> &StmtKind {
+        &self.kind
+    }
+}
 /// Expression node. Alias of [`ExprKind`] so signatures stay stable.
 pub type Expr = ExprKind;

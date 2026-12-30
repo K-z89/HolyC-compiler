@@ -597,8 +597,10 @@ impl Builder {
                 let dead = self.block("unreachable source");
                 incoming = vec![dead];
             }
-            match stmt {
-                StmtKind::Block(inner) => incoming = self.list(inner, incoming, lp, switch_break),
+            match &stmt.kind {
+                StmtKind::Block(inner) | StmtKind::Lock(inner) => {
+                    incoming = self.list(inner, incoming, lp, switch_break)
+                }
                 StmtKind::If {
                     then_branch,
                     else_branch,
@@ -764,12 +766,12 @@ impl Builder {
 mod tests {
     use super::*;
     use crate::ast::Type;
-    fn function(body: Vec<Stmt>) -> FnDecl {
+    fn function(body: Vec<StmtKind>) -> FnDecl {
         FnDecl {
             name: "f".into(),
             ret: Type::I64,
             params: vec![],
-            body,
+            body: body.into_iter().map(Stmt::from).collect(),
             is_extern: false,
         }
     }
@@ -791,7 +793,7 @@ mod tests {
     fn if_else_has_two_paths_and_merge() {
         let cfg = ControlFlowGraph::from_function(&function(vec![StmtKind::If {
             cond: crate::ast::ExprKind::BoolLit(true),
-            then_branch: vec![StmtKind::Break],
+            then_branch: vec![StmtKind::Break.into()],
             else_branch: Some(vec![]),
         }]));
         assert!(cfg.blocks.iter().any(|b| b.label == "if.merge"));
@@ -801,7 +803,7 @@ mod tests {
     fn loop_has_backedge_dominator_data() {
         let cfg = ControlFlowGraph::from_function(&function(vec![StmtKind::While {
             cond: crate::ast::ExprKind::BoolLit(true),
-            body: vec![StmtKind::Continue],
+            body: vec![StmtKind::Continue.into()],
         }]));
         let dom = cfg.dominators();
         assert_eq!(dom.len(), cfg.blocks.len());
@@ -847,7 +849,7 @@ mod tests {
     fn graph_queries_report_predecessors_and_metrics() {
         let cfg = ControlFlowGraph::from_function(&function(vec![StmtKind::If {
             cond: crate::ast::ExprKind::BoolLit(true),
-            then_branch: vec![StmtKind::Return(None)],
+            then_branch: vec![StmtKind::Return(None).into()],
             else_branch: Some(vec![]),
         }]));
         assert!(!cfg.predecessors()[cfg.entry].contains(&cfg.exit));
@@ -883,7 +885,7 @@ mod tests {
     fn loop_analysis_finds_back_edges_and_sccs() {
         let cfg = ControlFlowGraph::from_function(&function(vec![StmtKind::While {
             cond: crate::ast::ExprKind::BoolLit(true),
-            body: vec![StmtKind::Continue],
+            body: vec![StmtKind::Continue.into()],
         }]));
         assert!(cfg.has_cycles());
         assert!(!cfg.back_edges().is_empty());

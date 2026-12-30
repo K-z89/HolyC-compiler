@@ -45,7 +45,10 @@ fn compile(source: &str, ssa_opt: bool) -> String {
     holyc_compiler::typecheck::validate(&program).unwrap();
     holyc_compiler::codegen::generate_with_options(
         &program,
-        &holyc_compiler::codegen::GenOptions { ssa_opt },
+        &holyc_compiler::codegen::GenOptions {
+            ssa_opt,
+            ..Default::default()
+        },
     )
     .0
 }

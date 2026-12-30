@@ -9,15 +9,32 @@
 //! - `GET  /api/examples`  curated `examples/*.HC`, embedded
 //! - `POST /api/check`     `{"source":"..."}` → diagnostics with line/column
 //! - `POST /api/run`       `{"source":"..."}` → compile + run (5s timeout)
+//! - `POST /api/debug/start`   `{"source":"...","breakpoints":[3,7]}` →
+//!   compile with debug instrumentation, spawn, return `{"session": id}`
+//! - `GET  /api/debug/poll?session=ID` → drained stdout delta, parsed
+//!   TempleOS OSC events (graphics/music), pause state, variables
+//! - `POST /api/debug/command` `{"session": id, "command": "step" |
+//!   "continue" | "quit"}`
+//!
+//! Programs run from the editor get `HOLYCC_EDITOR=1` in their
+//! environment, which switches on the runtime's TempleOS graphics/music
+//! OSC protocol (`ESC ] holycc ; CMD ; args BEL` on stdout). Debug
+//! sessions additionally get `HOLYCC_DEBUG=1` and
+//! `HOLYCC_BREAKPOINTS=3,7`; the runtime pauses at breakpoints, reports
+//! variables over the same OSC channel and reads step/continue/quit
+//! commands from stdin. Sessions are capped, finished ones are reaped,
+//! and a session with no poll/command activity for 60s is killed.
 //!
 //! The server binds `127.0.0.1` only: `/api/run` executes code, so it must
 //! never be reachable from the network.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The embedded editor page.
@@ -32,6 +49,9 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("spawn", include_str!("../examples/spawn.HC")),
     ("shell-style", include_str!("../examples/shell-style.HC")),
     ("features", include_str!("../examples/features.HC")),
+    ("graphics", include_str!("../examples/graphics.HC")),
+    ("music", include_str!("../examples/music.HC")),
+    ("oracle", include_str!("../examples/oracle.HC")),
 ];
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -196,7 +216,6 @@ fn handle_connection(mut stream: TcpStream, cc: &str) {
     let Some(request) = read_request(&mut stream) else {
         return;
     };
-    let path = request.path.split('?').next().unwrap_or("/").to_string();
     let (status, content_type, body) = if request.too_large {
         (
             413,
@@ -204,12 +223,16 @@ fn handle_connection(mut stream: TcpStream, cc: &str) {
             "{\"ok\":false,\"error\":\"request body too large\"}".to_string(),
         )
     } else {
-        route(&request.method, &path, &request.body, cc)
+        route(&request.method, &request.path, &request.body, cc)
     };
     respond(&mut stream, status, content_type, &body);
 }
 
-fn route(method: &str, path: &str, body: &[u8], cc: &str) -> (u16, &'static str, String) {
+fn route(method: &str, full_path: &str, body: &[u8], cc: &str) -> (u16, &'static str, String) {
+    let (path, query) = match full_path.split_once('?') {
+        Some((path, query)) => (path, query),
+        None => (full_path, ""),
+    };
     match (method, path) {
         ("GET", "/") => (200, "text/html; charset=utf-8", INDEX_HTML.to_string()),
         ("GET", "/api/health") => (
@@ -229,6 +252,30 @@ fn route(method: &str, path: &str, body: &[u8], cc: &str) -> (u16, &'static str,
             Some(source) => (200, "application/json", run_json(&source, cc)),
             None => bad_request("expected JSON body {\"source\": \"...\"}"),
         },
+        ("POST", "/api/debug/start") => match source_from_body(body) {
+            Some(source) => {
+                let breakpoints =
+                    int_array_field_from_body(body, "breakpoints").unwrap_or_default();
+                (
+                    200,
+                    "application/json",
+                    debug_start_json(&source, &breakpoints, cc),
+                )
+            }
+            None => bad_request("expected JSON body {\"source\": \"...\"}"),
+        },
+        ("GET", "/api/debug/poll") => match query_param(query, "session") {
+            Some(session) => debug_poll_json(&session),
+            None => bad_request("expected ?session=ID"),
+        },
+        ("POST", "/api/debug/command") => {
+            let session = string_field_from_body(body, "session");
+            let command = string_field_from_body(body, "command");
+            match (session, command) {
+                (Some(session), Some(command)) => debug_command_json(&session, &command),
+                _ => bad_request("expected JSON body {\"session\": \"...\", \"command\": \"...\"}"),
+            }
+        }
         ("GET", _) | ("POST", _) => (
             404,
             "application/json",
@@ -455,6 +502,100 @@ fn source_from_body(body: &[u8]) -> Option<String> {
     parse_source_field(&String::from_utf8_lossy(body))
 }
 
+/// The JSON values the debug API needs: strings and integer arrays.
+enum JsonValue {
+    Str(String),
+    IntArray(Vec<i64>),
+    Other,
+}
+
+impl JsonReader<'_> {
+    fn parse_value(&mut self) -> Option<JsonValue> {
+        self.skip_ws();
+        match self.peek()? {
+            '"' => Some(JsonValue::Str(self.parse_string()?)),
+            '[' => {
+                self.bump();
+                let mut values = Vec::new();
+                self.skip_ws();
+                if self.peek() == Some(']') {
+                    self.bump();
+                    return Some(JsonValue::IntArray(values));
+                }
+                loop {
+                    self.skip_ws();
+                    let start = self.pos;
+                    if self.peek() == Some('-') {
+                        self.pos += 1;
+                    }
+                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    let text: String = self.chars[start..self.pos].iter().collect();
+                    values.push(text.parse().ok()?);
+                    self.skip_ws();
+                    match self.bump()? {
+                        ',' => continue,
+                        ']' => return Some(JsonValue::IntArray(values)),
+                        _ => return None,
+                    }
+                }
+            }
+            _ => {
+                self.skip_value()?;
+                Some(JsonValue::Other)
+            }
+        }
+    }
+}
+
+/// Extract one field from a JSON object body.
+fn parse_json_field(body: &str, field: &str) -> Option<JsonValue> {
+    let mut reader = JsonReader::new(body);
+    reader.expect('{')?;
+    reader.skip_ws();
+    if reader.peek() == Some('}') {
+        return None;
+    }
+    loop {
+        let key = reader.parse_string()?;
+        reader.expect(':')?;
+        if key == field {
+            return reader.parse_value();
+        }
+        reader.skip_value()?;
+        reader.skip_ws();
+        match reader.bump()? {
+            ',' => continue,
+            '}' => return None,
+            _ => return None,
+        }
+    }
+}
+
+fn string_field_from_body(body: &[u8], field: &str) -> Option<String> {
+    match parse_json_field(&String::from_utf8_lossy(body), field) {
+        Some(JsonValue::Str(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn int_array_field_from_body(body: &[u8], field: &str) -> Option<Vec<i64>> {
+    match parse_json_field(&String::from_utf8_lossy(body), field) {
+        Some(JsonValue::IntArray(values)) => Some(values),
+        _ => None,
+    }
+}
+
+/// One `name=value` pair from a query string (values are session ids:
+/// plain ASCII, no percent-decoding needed).
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name && !value.is_empty()).then(|| value.to_string())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // API handlers
 // ---------------------------------------------------------------------------
@@ -573,48 +714,72 @@ fn compile_failure(stderr: String, exit_code: i64) -> RunOutcome {
     }
 }
 
-fn run_source(source: &str, cc: &str) -> RunOutcome {
-    let c_source = match crate::compile_to_c(source) {
-        Ok(c) => c,
-        Err(e) => return compile_failure(format!("{e:#}"), 1),
+/// Compile HolyC source to C. With `debug`, the generated code carries
+/// debugger instrumentation (`holycc_dbg_hit` before each statement).
+fn compile_source_to_c(source: &str, debug: bool) -> anyhow::Result<String> {
+    if !debug {
+        return crate::compile_to_c(source);
+    }
+    let preprocessed = crate::preprocess::preprocess(source)?;
+    let tokens = crate::lexer::Lexer::new(&preprocessed).tokenize()?;
+    let program = crate::parser::Parser::new(tokens).parse_program()?;
+    crate::semantic::validate(&program)?;
+    crate::typecheck::validate(&program)?;
+    let options = crate::codegen::GenOptions {
+        ssa_opt: false,
+        debug: true,
     };
-    let dir = match TempDir::new() {
-        Ok(dir) => dir,
-        Err(e) => return compile_failure(format!("could not create temp dir: {e}"), 1),
-    };
+    Ok(crate::codegen::generate_with_options(&program, &options).0)
+}
+
+/// Compile `source` to a native executable in a fresh temp dir.
+/// `Err` is the compile-stage outcome to report to the client.
+fn build_executable(source: &str, cc: &str, debug: bool) -> Result<(TempDir, PathBuf), RunOutcome> {
+    let c_source =
+        compile_source_to_c(source, debug).map_err(|e| compile_failure(format!("{e:#}"), 1))?;
+    let dir = TempDir::new()
+        .map_err(|e| compile_failure(format!("could not create temp dir: {e}"), 1))?;
     let c_path = dir.0.join("main.c");
     let exe_path = dir.0.join(if cfg!(windows) { "main.exe" } else { "main" });
-    if let Err(e) = std::fs::write(&c_path, &c_source) {
-        return compile_failure(format!("could not write generated C: {e}"), 1);
-    }
+    std::fs::write(&c_path, &c_source)
+        .map_err(|e| compile_failure(format!("could not write generated C: {e}"), 1))?;
     let mut build = Command::new(cc);
     build
         .args(["-std=gnu11", "-w", "-O2"])
         .arg(&c_path)
         .arg("-lm");
-    if c_source.contains("holycc_spawn(") {
+    if c_source.contains("holycc_spawn(") || c_source.contains("holycc_lock") {
         build.arg("-pthread");
     }
-    let build_output = build.arg("-o").arg(&exe_path).output();
-    let build_output = match build_output {
-        Ok(output) => output,
-        Err(e) => {
-            return compile_failure(format!("could not run C compiler '{cc}': {e}"), 1);
-        }
-    };
+    let build_output = build
+        .arg("-o")
+        .arg(&exe_path)
+        .output()
+        .map_err(|e| compile_failure(format!("could not run C compiler '{cc}': {e}"), 1))?;
     if !build_output.status.success() {
         let mut stderr = String::from_utf8_lossy(&build_output.stderr).into_owned();
         let stdout = String::from_utf8_lossy(&build_output.stdout);
         if !stdout.trim().is_empty() {
             stderr.push_str(&stdout);
         }
-        return compile_failure(stderr, i64::from(build_output.status.code().unwrap_or(1)));
+        return Err(compile_failure(
+            stderr,
+            i64::from(build_output.status.code().unwrap_or(1)),
+        ));
     }
-    run_binary(&exe_path)
+    Ok((dir, exe_path))
+}
+
+fn run_source(source: &str, cc: &str) -> RunOutcome {
+    match build_executable(source, cc, false) {
+        Ok((_dir, exe_path)) => run_binary(&exe_path),
+        Err(outcome) => outcome,
+    }
 }
 
 fn run_binary(exe_path: &std::path::Path) -> RunOutcome {
     let mut child = match Command::new(exe_path)
+        .env("HOLYCC_EDITOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -692,6 +857,416 @@ fn run_binary(exe_path: &std::path::Path) -> RunOutcome {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Debug sessions
+// ---------------------------------------------------------------------------
+
+const MAX_DEBUG_SESSIONS: usize = 8;
+/// A session nobody polls or commands for this long is killed/reaped.
+const DEBUG_IDLE_LIMIT: Duration = Duration::from_secs(60);
+
+enum PipeChunk {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+}
+
+/// One parsed TempleOS OSC event: `ESC ] holycc ; cmd ; args... BEL`.
+struct OscEvent {
+    cmd: String,
+    args: Vec<String>,
+}
+
+#[derive(Default)]
+struct DebugState {
+    /// Raw stdout bytes not yet consumed (may hold a partial OSC sequence).
+    pending: Vec<u8>,
+    /// Plain stdout (OSC stripped) accumulated since the last poll.
+    stdout_delta: String,
+    stderr_delta: String,
+    /// Graphics/music/hit events since the last poll.
+    events: Vec<OscEvent>,
+    /// Variables reported at the current pause.
+    vars: Vec<(String, String)>,
+    paused: bool,
+    line: Option<i64>,
+    exit_code: Option<i64>,
+    finished_at: Option<Instant>,
+    last_activity: Option<Instant>,
+}
+
+struct DebugSession {
+    child: Mutex<Child>,
+    stdin: Mutex<Option<ChildStdin>>,
+    chunks: Mutex<mpsc::Receiver<PipeChunk>>,
+    state: Mutex<DebugState>,
+    // Keeps the executable alive for the session's lifetime.
+    _dir: TempDir,
+}
+
+fn debug_sessions() -> &'static Mutex<HashMap<String, Arc<DebugSession>>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<DebugSession>>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_session(id: &str) -> Option<Arc<DebugSession>> {
+    debug_sessions().lock().ok()?.get(id).cloned()
+}
+
+/// Kill sessions idle past the limit and reap long-finished ones.
+fn sweep_sessions() {
+    let Ok(mut sessions) = debug_sessions().lock() else {
+        return;
+    };
+    let now = Instant::now();
+    sessions.retain(|_, session| {
+        let Ok(state) = session.state.lock() else {
+            return false;
+        };
+        let idle = state
+            .last_activity
+            .is_some_and(|t| now.duration_since(t) > DEBUG_IDLE_LIMIT);
+        if !idle {
+            return true;
+        }
+        if state.exit_code.is_none() {
+            if let Ok(mut child) = session.child.lock() {
+                let _ = child.kill();
+            }
+        }
+        false
+    });
+}
+
+fn debug_start_json(source: &str, breakpoints: &[i64], cc: &str) -> String {
+    sweep_sessions();
+    let (dir, exe_path) = match build_executable(source, cc, true) {
+        Ok(built) => built,
+        Err(outcome) => {
+            return format!(
+                "{{\"ok\":false,\"stdout\":\"\",\"stderr\":\"{}\",\"exit_code\":{},\"stage\":\"compile\"}}",
+                json_escape(&outcome.stderr),
+                outcome.exit_code
+            );
+        }
+    };
+    let breakpoint_csv = breakpoints
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut child = match Command::new(&exe_path)
+        .env("HOLYCC_EDITOR", "1")
+        .env("HOLYCC_DEBUG", "1")
+        .env("HOLYCC_BREAKPOINTS", breakpoint_csv)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            return format!(
+                "{{\"ok\":false,\"stdout\":\"\",\"stderr\":\"{}\",\"exit_code\":1,\"stage\":\"run\"}}",
+                json_escape(&format!("could not run program: {e}"))
+            );
+        }
+    };
+    let (sender, receiver) = mpsc::channel::<PipeChunk>();
+    if let Some(mut pipe) = child.stdout.take() {
+        let sender = sender.clone();
+        std::thread::spawn(move || loop {
+            let mut buf = [0u8; 8192];
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if sender.send(PipeChunk::Stdout(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    if let Some(mut pipe) = child.stderr.take() {
+        let sender = sender.clone();
+        std::thread::spawn(move || loop {
+            let mut buf = [0u8; 8192];
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if sender.send(PipeChunk::Stderr(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+    let stdin = child.stdin.take();
+    let session = Arc::new(DebugSession {
+        child: Mutex::new(child),
+        stdin: Mutex::new(stdin),
+        chunks: Mutex::new(receiver),
+        state: Mutex::new(DebugState {
+            last_activity: Some(Instant::now()),
+            ..DebugState::default()
+        }),
+        _dir: dir,
+    });
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let id = format!("dbg-{}-{n}-{nanos}", std::process::id());
+    match debug_sessions().lock() {
+        Ok(mut sessions) => {
+            // Reap finished sessions before enforcing the cap.
+            sessions.retain(|_, s| {
+                s.state
+                    .lock()
+                    .map(|state| state.exit_code.is_none())
+                    .unwrap_or(false)
+            });
+            if sessions.len() >= MAX_DEBUG_SESSIONS {
+                if let Ok(mut child) = session.child.lock() {
+                    let _ = child.kill();
+                }
+                return "{\"ok\":false,\"error\":\"too many debug sessions\"}".to_string();
+            }
+            sessions.insert(id.clone(), session);
+        }
+        Err(_) => return "{\"ok\":false,\"error\":\"session store unavailable\"}".to_string(),
+    }
+    format!("{{\"ok\":true,\"session\":\"{}\"}}", json_escape(&id))
+}
+
+/// Split raw stdout into plain text and holycc OSC events. A trailing
+/// partial OSC sequence stays in `pending` for the next chunk.
+fn drain_osc(state: &mut DebugState) {
+    const PREFIX: &[u8] = b"\x1b]holycc;";
+    loop {
+        let Some(start) = find_subslice(&state.pending, PREFIX) else {
+            // No complete prefix: keep a possible partial prefix at the
+            // tail, flush the rest as plain text.
+            let keep = (1..PREFIX.len())
+                .rev()
+                .find(|&k| state.pending.ends_with(&PREFIX[..k]))
+                .unwrap_or(0);
+            let flush = state.pending.len() - keep;
+            let plain: Vec<u8> = state.pending.drain(..flush).collect();
+            state
+                .stdout_delta
+                .push_str(&String::from_utf8_lossy(&plain));
+            return;
+        };
+        let Some(bel) = state.pending[start..].iter().position(|&b| b == 0x07) else {
+            // Incomplete sequence: flush plain text before it, wait for more.
+            let plain: Vec<u8> = state.pending.drain(..start).collect();
+            state
+                .stdout_delta
+                .push_str(&String::from_utf8_lossy(&plain));
+            return;
+        };
+        let plain: Vec<u8> = state.pending.drain(..start).collect();
+        state
+            .stdout_delta
+            .push_str(&String::from_utf8_lossy(&plain));
+        // `pending` now starts at the sequence; `bel` is its BEL offset.
+        let sequence: Vec<u8> = state.pending.drain(..bel + 1).collect();
+        let body = String::from_utf8_lossy(&sequence[PREFIX.len()..sequence.len() - 1]);
+        let mut fields = body.split(';');
+        let cmd = fields.next().unwrap_or_default().to_string();
+        let args: Vec<String> = fields.map(str::to_string).collect();
+        match cmd.as_str() {
+            "hit" => {
+                state.paused = true;
+                state.line = args.first().and_then(|a| a.parse().ok());
+                state.vars.clear();
+                state.events.push(OscEvent { cmd, args });
+            }
+            "var" => {
+                if args.len() >= 2 {
+                    let (name, value) = (args[0].clone(), args[1..].join(";"));
+                    if let Some(slot) = state.vars.iter_mut().find(|(n, _)| *n == name) {
+                        slot.1 = value;
+                    } else {
+                        state.vars.push((name, value));
+                    }
+                }
+            }
+            _ => state.events.push(OscEvent { cmd, args }),
+        }
+    }
+}
+
+/// Pull every queued pipe chunk into the session state.
+fn pump_session(session: &DebugSession) {
+    pump_chunks_only(session);
+    // Record exit (once), then drain whatever the pipes still hold.
+    let exited = session
+        .child
+        .lock()
+        .ok()
+        .and_then(|mut child| child.try_wait().ok().flatten());
+    if let Some(status) = exited {
+        // Reader threads may lag a moment behind process exit; give them
+        // a beat, then take whatever they delivered.
+        std::thread::sleep(Duration::from_millis(30));
+        pump_chunks_only(session);
+        if let Ok(mut state) = session.state.lock() {
+            if state.exit_code.is_none() {
+                state.exit_code = Some(i64::from(status.code().unwrap_or(-1)));
+                state.finished_at = Some(Instant::now());
+                state.paused = false;
+                // Any partial OSC left at exit is plain output now.
+                let rest = std::mem::take(&mut state.pending);
+                state.stdout_delta.push_str(&String::from_utf8_lossy(&rest));
+            }
+        }
+    }
+}
+
+fn pump_chunks_only(session: &DebugSession) {
+    if let Ok(chunks) = session.chunks.lock() {
+        if let Ok(mut state) = session.state.lock() {
+            while let Ok(chunk) = chunks.try_recv() {
+                match chunk {
+                    PipeChunk::Stdout(bytes) => state.pending.extend_from_slice(&bytes),
+                    PipeChunk::Stderr(bytes) => {
+                        state
+                            .stderr_delta
+                            .push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                }
+            }
+            drain_osc(&mut state);
+        }
+    }
+}
+
+fn debug_poll_json(id: &str) -> (u16, &'static str, String) {
+    let Some(session) = get_session(id) else {
+        return (
+            404,
+            "application/json",
+            "{\"ok\":false,\"error\":\"unknown session\"}".to_string(),
+        );
+    };
+    if let Ok(mut state) = session.state.lock() {
+        state.last_activity = Some(Instant::now());
+    }
+    sweep_sessions();
+    pump_session(&session);
+    let Ok(mut state) = session.state.lock() else {
+        return (
+            500,
+            "application/json",
+            "{\"ok\":false,\"error\":\"session state unavailable\"}".to_string(),
+        );
+    };
+    let stdout = std::mem::take(&mut state.stdout_delta);
+    let stderr = std::mem::take(&mut state.stderr_delta);
+    let events = std::mem::take(&mut state.events);
+    let mut events_json = String::from("[");
+    for (i, event) in events.iter().enumerate() {
+        if i > 0 {
+            events_json.push(',');
+        }
+        let args = event
+            .args
+            .iter()
+            .map(|arg| format!("\"{}\"", json_escape(arg)))
+            .collect::<Vec<_>>()
+            .join(",");
+        events_json.push_str(&format!(
+            "{{\"cmd\":\"{}\",\"args\":[{}]}}",
+            json_escape(&event.cmd),
+            args
+        ));
+    }
+    events_json.push(']');
+    let vars_json = state
+        .vars
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{{\"name\":\"{}\",\"value\":\"{}\"}}",
+                json_escape(name),
+                json_escape(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let line_json = state
+        .line
+        .map(|line| line.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    let exit_json = state
+        .exit_code
+        .map(|code| code.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    (
+        200,
+        "application/json",
+        format!(
+            "{{\"ok\":true,\"running\":{},\"paused\":{},\"line\":{},\"vars\":[{}],\
+             \"stdout\":\"{}\",\"stderr\":\"{}\",\"events\":{},\"exit_code\":{}}}",
+            state.exit_code.is_none(),
+            state.paused,
+            line_json,
+            vars_json,
+            json_escape(&stdout),
+            json_escape(&stderr),
+            events_json,
+            exit_json
+        ),
+    )
+}
+
+fn debug_command_json(id: &str, command: &str) -> (u16, &'static str, String) {
+    let Some(session) = get_session(id) else {
+        return (
+            404,
+            "application/json",
+            "{\"ok\":false,\"error\":\"unknown session\"}".to_string(),
+        );
+    };
+    let byte: &[u8] = match command {
+        "step" | "s" => b"s\n",
+        "continue" | "c" => b"c\n",
+        "quit" | "q" => b"q\n",
+        _ => return bad_request("command must be \"step\", \"continue\" or \"quit\""),
+    };
+    if let Ok(mut state) = session.state.lock() {
+        state.last_activity = Some(Instant::now());
+        if command != "quit" && command != "q" {
+            state.paused = false;
+            state.line = None;
+        }
+    }
+    let written = session
+        .stdin
+        .lock()
+        .ok()
+        .and_then(|mut stdin| {
+            let pipe = stdin.as_mut()?;
+            pipe.write_all(byte).ok()?;
+            pipe.flush().ok()
+        })
+        .is_some();
+    if command == "quit" || command == "q" {
+        // The runtime exits on `q`; kill as a backstop if it is stuck
+        // somewhere that never reaches a debug hit.
+        if let Ok(mut child) = session.child.lock() {
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+            }
+        }
+    }
+    (200, "application/json", format!("{{\"ok\":{written}}}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,6 +1329,69 @@ mod tests {
         assert!(bad.contains("\"ok\":false"), "{bad}");
         assert!(bad.contains("\"line\":2"), "{bad}");
         assert!(bad.contains("\"severity\":\"error\""), "{bad}");
+    }
+
+    #[test]
+    fn debug_json_fields_parse() {
+        let body = r#"{"source":"x","breakpoints":[3, 7,12],"session":"dbg-1","command":"step"}"#;
+        assert_eq!(
+            int_array_field_from_body(body.as_bytes(), "breakpoints"),
+            Some(vec![3, 7, 12])
+        );
+        assert_eq!(
+            string_field_from_body(body.as_bytes(), "session").as_deref(),
+            Some("dbg-1")
+        );
+        assert_eq!(
+            string_field_from_body(body.as_bytes(), "command").as_deref(),
+            Some("step")
+        );
+        assert_eq!(int_array_field_from_body(b"{}", "breakpoints"), None);
+        assert_eq!(
+            query_param("session=dbg-1&x=2", "session").as_deref(),
+            Some("dbg-1")
+        );
+        assert_eq!(query_param("x=2", "session"), None);
+    }
+
+    #[test]
+    fn osc_drain_splits_text_events_and_vars() {
+        let mut state = DebugState::default();
+        state.pending.extend_from_slice(
+            b"hello \x1b]holycc;plot;10;20;14\x07world\x1b]holycc;hit;7\x07\
+              \x1b]holycc;var;x;42\x07\x1b]holycc;var;s;a b\x07done\n",
+        );
+        drain_osc(&mut state);
+        assert_eq!(state.stdout_delta, "hello worlddone\n");
+        assert!(state.paused);
+        assert_eq!(state.line, Some(7));
+        assert_eq!(
+            state.vars,
+            vec![
+                ("x".to_string(), "42".to_string()),
+                ("s".to_string(), "a b".to_string())
+            ]
+        );
+        assert_eq!(state.events.len(), 2);
+        assert_eq!(state.events[0].cmd, "plot");
+        assert_eq!(state.events[0].args, vec!["10", "20", "14"]);
+        assert_eq!(state.events[1].cmd, "hit");
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn osc_drain_waits_for_partial_sequences() {
+        let mut state = DebugState::default();
+        state.pending.extend_from_slice(b"abc\x1b]holycc;plo");
+        drain_osc(&mut state);
+        assert_eq!(state.stdout_delta, "abc");
+        assert_eq!(state.pending, b"\x1b]holycc;plo");
+        state.pending.extend_from_slice(b"t;1;2;3\x07xyz\x1b]hol");
+        drain_osc(&mut state);
+        assert_eq!(state.stdout_delta, "abcxyz");
+        assert_eq!(state.events.len(), 1);
+        assert_eq!(state.events[0].cmd, "plot");
+        assert_eq!(state.pending, b"\x1b]hol");
     }
 
     #[test]

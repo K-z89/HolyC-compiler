@@ -9,6 +9,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+/// One lexical scope: (name, type) pairs in declaration order. The type is
+/// `None` for arrays, which debugger snapshots skip.
+type LocalScope = Vec<(String, Option<Type>)>;
+
 thread_local! {
     /// fn name -> default-argument expressions per parameter (for HolyC default args).
     static FN_DEFAULTS: RefCell<HashMap<String, Vec<Option<Expr>>>> = RefCell::new(HashMap::new());
@@ -19,8 +23,12 @@ thread_local! {
     static GLOBALS: RefCell<std::collections::HashSet<String>> =
         RefCell::new(std::collections::HashSet::new());
     /// Lexical local scopes of the function currently being emitted.
-    static LOCAL_SCOPES: RefCell<Vec<std::collections::HashSet<String>>> =
+    static LOCAL_SCOPES: RefCell<Vec<LocalScope>> =
         const { RefCell::new(Vec::new()) };
+    /// Debugger instrumentation on/off for this generation.
+    static DEBUG: RefCell<bool> = const { RefCell::new(false) };
+    /// Class name -> declaration, for flattening inherited fields.
+    static CLASSES: RefCell<HashMap<String, ClassDecl>> = RefCell::new(HashMap::new());
     /// Enclosing try/loop/switch frames, so `return`/`break`/`continue`/`goto`
     /// can pop exception handlers they jump across.
     static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
@@ -32,10 +40,20 @@ enum Frame {
     Try(String),
     Loop,
     Switch,
+    Lock,
 }
 
 fn is_local(name: &str) -> bool {
-    LOCAL_SCOPES.with(|scopes| scopes.borrow().iter().any(|s| s.contains(name)))
+    LOCAL_SCOPES.with(|scopes| {
+        scopes
+            .borrow()
+            .iter()
+            .any(|s| s.iter().any(|(n, _)| n == name))
+    })
+}
+
+fn debug_enabled() -> bool {
+    DEBUG.with(|d| *d.borrow())
 }
 
 fn is_global(name: &str) -> bool {
@@ -46,9 +64,10 @@ fn is_user_fn(name: &str) -> bool {
     FN_PARAMS.with(|m| m.borrow().contains_key(name))
 }
 
-/// C statements that pop every exception handler the upcoming jump crosses.
-/// `stop_at_loop`/`stop_at_switch` limit popping to handlers entered inside
-/// the innermost loop/switch (for break/continue); return/goto pop all.
+/// C statements that unwind every try handler / `lock` the upcoming jump
+/// crosses. `stop_at_loop`/`stop_at_switch` limit unwinding to frames
+/// entered inside the innermost loop/switch (for break/continue);
+/// return/goto unwind all.
 fn handler_pops(stop_at_loop: bool, stop_at_switch: bool) -> String {
     FRAMES.with(|frames| {
         let frames = frames.borrow();
@@ -58,8 +77,28 @@ fn handler_pops(stop_at_loop: bool, stop_at_switch: bool) -> String {
                 Frame::Try(var) => {
                     pops.push_str(&format!("holycc_except_top = {var}.prev; "));
                 }
+                Frame::Lock => pops.push_str("holycc_lock_release(); "),
                 Frame::Loop if stop_at_loop => break,
                 Frame::Switch if stop_at_switch => break,
+                _ => {}
+            }
+        }
+        pops
+    })
+}
+
+/// Unlocks a `throw` must perform: only `lock`s entered *inside* the
+/// innermost enclosing `try` (the catch for that try sits outside them).
+/// Locks outside the try stay held while its catch runs, matching the
+/// lexical nesting. With no enclosing try, every lock is released.
+fn throw_unlocks() -> String {
+    FRAMES.with(|frames| {
+        let frames = frames.borrow();
+        let mut pops = String::new();
+        for frame in frames.iter().rev() {
+            match frame {
+                Frame::Try(_) => break,
+                Frame::Lock => pops.push_str("holycc_lock_release(); "),
                 _ => {}
             }
         }
@@ -72,11 +111,15 @@ fn handler_pops(stop_at_loop: bool, stop_at_switch: bool) -> String {
 pub struct GenOptions {
     /// Run the opt-in SSA scalar optimizer over straight-line `I64` code.
     pub ssa_opt: bool,
+    /// Debugger instrumentation: before each statement, snapshot in-scope
+    /// locals/params via `holycc_dbg_var*` and call `holycc_dbg_hit(line)`
+    /// with the HolyC source line. Off = byte-identical to plain codegen.
+    pub debug: bool,
 }
 
 fn collect_decl_names(stmts: &[Stmt], names: &mut std::collections::BTreeSet<String>) {
     for st in stmts {
-        match st {
+        match &st.kind {
             StmtKind::VarDecl { name, .. } => {
                 names.insert(name.clone());
             }
@@ -92,7 +135,8 @@ fn collect_decl_names(stmts: &[Stmt], names: &mut std::collections::BTreeSet<Str
             }
             StmtKind::While { body, .. }
             | StmtKind::DoWhile { body, .. }
-            | StmtKind::Block(body) => collect_decl_names(body, names),
+            | StmtKind::Block(body)
+            | StmtKind::Lock(body) => collect_decl_names(body, names),
             StmtKind::For { init, body, .. } => {
                 if let Some(i) = init {
                     collect_decl_names(std::slice::from_ref(i.as_ref()), names);
@@ -174,6 +218,16 @@ pub fn generate_with_options(
     LOCAL_SCOPES.with(|scopes| scopes.borrow_mut().clear());
     FRAMES.with(|frames| frames.borrow_mut().clear());
     TRY_COUNTER.with(|c| *c.borrow_mut() = 0);
+    DEBUG.with(|d| *d.borrow_mut() = options.debug);
+    CLASSES.with(|m| {
+        let mut m = m.borrow_mut();
+        m.clear();
+        for item in program {
+            if let TopLevel::Class(c) = item {
+                m.entry(c.name.clone()).or_insert_with(|| c.clone());
+            }
+        }
+    });
 
     let mut out = String::new();
     out.push_str("/* Generated by holycc - do not edit directly */\n");
@@ -213,6 +267,55 @@ pub fn generate_with_options(
         if runtime_defines_macro(name) {
             writeln!(out, "#undef {name}").unwrap();
         }
+    }
+
+    if program_contains_lock(program) {
+        // `lock { ... }`: one global recursive mutex. The `holycc_lock`
+        // marker (in `holycc_lock_acquire(`) is what the CLI/editor scan
+        // for to add `-pthread`, alongside `holycc_spawn(`.
+        out.push_str(
+            "#include <pthread.h>\n\
+             static pthread_mutex_t holycc_stmt_lock_mutex;\n\
+             static pthread_once_t holycc_stmt_lock_once = PTHREAD_ONCE_INIT;\n\
+             static void holycc_stmt_lock_init(void) {\n\
+             \x20   pthread_mutexattr_t holycc_attr;\n\
+             \x20   pthread_mutexattr_init(&holycc_attr);\n\
+             \x20   pthread_mutexattr_settype(&holycc_attr, PTHREAD_MUTEX_RECURSIVE);\n\
+             \x20   pthread_mutex_init(&holycc_stmt_lock_mutex, &holycc_attr);\n\
+             \x20   pthread_mutexattr_destroy(&holycc_attr);\n\
+             }\n\
+             static void holycc_lock_acquire(void) { /* holycc_lock */\n\
+             \x20   pthread_once(&holycc_stmt_lock_once, holycc_stmt_lock_init);\n\
+             \x20   pthread_mutex_lock(&holycc_stmt_lock_mutex);\n\
+             }\n\
+             static void holycc_lock_release(void) {\n\
+             \x20   pthread_mutex_unlock(&holycc_stmt_lock_mutex);\n\
+             }\n\n",
+        );
+    }
+    if options.debug {
+        // Debugger hooks, implemented by the runtime header. Declare any
+        // the header does not already provide so debug C always compiles.
+        for (name, proto) in [
+            (
+                "holycc_dbg_var",
+                "void holycc_dbg_var(const char *name, long long value);",
+            ),
+            (
+                "holycc_dbg_var_f",
+                "void holycc_dbg_var_f(const char *name, double value);",
+            ),
+            (
+                "holycc_dbg_var_s",
+                "void holycc_dbg_var_s(const char *name, const char *value);",
+            ),
+            ("holycc_dbg_hit", "void holycc_dbg_hit(long long line);"),
+        ] {
+            if !runtime::PRELUDE.contains(name) {
+                writeln!(out, "{proto}").unwrap();
+            }
+        }
+        out.push('\n');
     }
 
     // Declare all named aggregate types before function prototypes. This lets
@@ -294,6 +397,35 @@ pub fn generate_with_options(
     (out, ssa_report)
 }
 
+/// True if any function body contains a `lock` statement.
+fn program_contains_lock(program: &[TopLevel]) -> bool {
+    fn scan(stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|st| match &st.kind {
+            StmtKind::Lock(_) => true,
+            StmtKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => scan(then_branch) || else_branch.as_deref().is_some_and(scan),
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::Block(body) => scan(body),
+            StmtKind::For { init, body, .. } => {
+                init.as_deref()
+                    .is_some_and(|i| scan(std::slice::from_ref(i)))
+                    || scan(body)
+            }
+            StmtKind::Switch { cases, .. } => cases.iter().any(|(_, b)| scan(b)),
+            StmtKind::Try { body, catch_body } => scan(body) || scan(catch_body),
+            _ => false,
+        })
+    }
+    program.iter().any(|item| match item {
+        TopLevel::Fn(f) => scan(&f.body),
+        _ => false,
+    })
+}
+
 /// Every user function named by a `Spawn(...)` anywhere in the program.
 fn spawn_targets(program: &[TopLevel]) -> std::collections::BTreeSet<String> {
     fn scan_expr(e: &Expr, out: &mut std::collections::BTreeSet<String>) {
@@ -334,7 +466,7 @@ fn spawn_targets(program: &[TopLevel]) -> std::collections::BTreeSet<String> {
     }
     fn scan_stmts(stmts: &[Stmt], out: &mut std::collections::BTreeSet<String>) {
         for st in stmts {
-            match st {
+            match &st.kind {
                 StmtKind::ExprStmt(e) | StmtKind::Return(Some(e)) => scan_expr(e, out),
                 StmtKind::VarDecl { init: Some(e), .. } => scan_expr(e, out),
                 StmtKind::If {
@@ -373,7 +505,7 @@ fn spawn_targets(program: &[TopLevel]) -> std::collections::BTreeSet<String> {
                     }
                     scan_stmts(body, out);
                 }
-                StmtKind::Block(body) => scan_stmts(body, out),
+                StmtKind::Block(body) | StmtKind::Lock(body) => scan_stmts(body, out),
                 StmtKind::Switch { subject, cases } => {
                     scan_expr(subject, out);
                     for (_, body) in cases {
@@ -424,9 +556,12 @@ fn fn_signature(f: &FnDecl) -> String {
 fn emit_fn(out: &mut String, f: &FnDecl) {
     writeln!(out, "{} {{", fn_signature(f)).unwrap();
     LOCAL_SCOPES.with(|scopes| {
-        scopes
-            .borrow_mut()
-            .push(f.params.iter().map(|p| p.name.clone()).collect())
+        scopes.borrow_mut().push(
+            f.params
+                .iter()
+                .map(|p| (p.name.clone(), Some(p.ty.clone())))
+                .collect(),
+        )
     });
     for s in &f.body {
         emit_stmt(out, s, 1);
@@ -448,10 +583,31 @@ fn emit_scoped(out: &mut String, stmts: &[Stmt], level: usize) {
     });
 }
 
+/// All fields of a class with ancestors flattened in front (root first),
+/// so the parent layout is a prefix of the child. Cycle-safe: semantic
+/// validation rejects cycles, but codegen also stands alone in tests.
+fn flattened_fields(c: &ClassDecl) -> Vec<Field> {
+    fn collect(c: &ClassDecl, seen: &mut std::collections::HashSet<String>, out: &mut Vec<Field>) {
+        if !seen.insert(c.name.clone()) {
+            return;
+        }
+        if let Some(parent) = &c.parent {
+            let parent_decl = CLASSES.with(|m| m.borrow().get(parent).cloned());
+            if let Some(parent_decl) = parent_decl {
+                collect(&parent_decl, seen, out);
+            }
+        }
+        out.extend(c.fields.iter().cloned());
+    }
+    let mut fields = Vec::new();
+    collect(c, &mut std::collections::HashSet::new(), &mut fields);
+    fields
+}
+
 fn emit_class(out: &mut String, c: &ClassDecl) {
     let kw = if c.is_union { "union" } else { "struct" };
     writeln!(out, "{} {} {{", kw, c.name).unwrap();
-    for field in &c.fields {
+    for field in &flattened_fields(c) {
         write!(out, "    {} {}", c_type(&field.ty), field.name).unwrap();
         if let Some(n) = field.array_len {
             write!(out, "[{}]", n).unwrap();
@@ -467,9 +623,59 @@ fn indent(out: &mut String, level: usize) {
     }
 }
 
-fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
+/// Debugger prologue for one statement: snapshot every in-scope
+/// local/parameter (innermost declaration wins on shadowing), then report
+/// the HolyC source line. Aggregates and arrays are skipped.
+fn emit_debug_prologue(out: &mut String, line: u32, level: usize) {
+    let mut vars: Vec<(String, Option<Type>)> = Vec::new();
+    LOCAL_SCOPES.with(|scopes| {
+        for scope in scopes.borrow().iter() {
+            for (name, ty) in scope {
+                if let Some(slot) = vars.iter_mut().find(|(n, _)| n == name) {
+                    slot.1 = ty.clone();
+                } else {
+                    vars.push((name.clone(), ty.clone()));
+                }
+            }
+        }
+    });
+    for (name, ty) in &vars {
+        let call = match ty {
+            Some(Type::F64) => Some(format!("holycc_dbg_var_f(\"{name}\", (double)({name}));")),
+            Some(Type::Ptr(inner)) if matches!(**inner, Type::U8 | Type::I8) => Some(format!(
+                "holycc_dbg_var_s(\"{name}\", (const char *)({name}));"
+            )),
+            Some(Type::Ptr(_)) => Some(format!(
+                "holycc_dbg_var(\"{name}\", (long long)(intptr_t)({name}));"
+            )),
+            Some(
+                Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+                | Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::Bool,
+            ) => Some(format!("holycc_dbg_var(\"{name}\", (long long)({name}));")),
+            _ => None,
+        };
+        if let Some(call) = call {
+            indent(out, level);
+            writeln!(out, "{call}").unwrap();
+        }
+    }
     indent(out, level);
-    match s {
+    writeln!(out, "holycc_dbg_hit({line});").unwrap();
+}
+
+fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
+    if debug_enabled() && s.line > 0 {
+        emit_debug_prologue(out, s.line, level);
+    }
+    indent(out, level);
+    match &s.kind {
         StmtKind::ExprStmt(e) => {
             // HolyC shell style: a bare `Foo;` calls Foo when Foo is a user
             // function (semantic checks it needs no arguments) and is not
@@ -495,7 +701,14 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
         } => {
             LOCAL_SCOPES.with(|scopes| {
                 if let Some(top) = scopes.borrow_mut().last_mut() {
-                    top.insert(name.clone());
+                    top.push((
+                        name.clone(),
+                        if array_len.is_some() {
+                            None
+                        } else {
+                            Some(ty.clone())
+                        },
+                    ));
                 }
             });
             write!(out, "{} {}", c_type(ty), name).unwrap();
@@ -504,6 +717,14 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
             }
             if let Some(e) = init {
                 write!(out, " = {}", emit_expr(e)).unwrap();
+            } else if debug_enabled() && array_len.is_none() {
+                // Deterministic snapshots: debug builds zero-init locals
+                // instead of reporting uninitialized garbage.
+                match ty {
+                    Type::Named(_) => out.push_str(" = {0}"),
+                    Type::U0 | Type::I0 => {}
+                    _ => out.push_str(" = 0"),
+                }
             }
             out.push_str(";\n");
         }
@@ -551,6 +772,28 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
             body,
         } => {
             LOCAL_SCOPES.with(|scopes| scopes.borrow_mut().push(Default::default()));
+            if let Some(init) = init {
+                if let StmtKind::VarDecl {
+                    ty,
+                    name,
+                    array_len,
+                    ..
+                } = &init.kind
+                {
+                    LOCAL_SCOPES.with(|scopes| {
+                        if let Some(top) = scopes.borrow_mut().last_mut() {
+                            top.push((
+                                name.clone(),
+                                if array_len.is_some() {
+                                    None
+                                } else {
+                                    Some(ty.clone())
+                                },
+                            ));
+                        }
+                    });
+                }
+            }
             let init_s = init
                 .as_ref()
                 .map(|s| emit_stmt_inline(s))
@@ -692,7 +935,7 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
             LOCAL_SCOPES.with(|scopes| {
                 scopes
                     .borrow_mut()
-                    .push(["except_argv".to_string()].into_iter().collect())
+                    .push(vec![("except_argv".to_string(), Some(Type::I64))])
             });
             for st in catch_body {
                 emit_stmt(out, st, level + 3);
@@ -707,17 +950,48 @@ fn emit_stmt(out: &mut String, s: &Stmt, level: usize) {
             indent(out, level);
             writeln!(out, "}}").unwrap();
         }
-        StmtKind::Throw(value) => match value {
-            Some(e) => writeln!(out, "holycc_throw((I64)(intptr_t)({}));", emit_expr(e)).unwrap(),
-            None => writeln!(out, "holycc_throw(holycc_except_value);").unwrap(),
-        },
+        StmtKind::Throw(value) => {
+            let unlocks = throw_unlocks();
+            match value {
+                Some(e) => writeln!(
+                    out,
+                    "{unlocks}holycc_throw((I64)(intptr_t)({}));",
+                    emit_expr(e)
+                )
+                .unwrap(),
+                None => writeln!(out, "{unlocks}holycc_throw(holycc_except_value);").unwrap(),
+            }
+        }
+        StmtKind::Lock(body) => {
+            out.push_str("{ holycc_lock_acquire(); /* holycc_lock */\n");
+            FRAMES.with(|f| f.borrow_mut().push(Frame::Lock));
+            emit_scoped(out, body, level + 1);
+            FRAMES.with(|f| {
+                f.borrow_mut().pop();
+            });
+            indent(out, level + 1);
+            out.push_str("holycc_lock_release();\n");
+            indent(out, level);
+            out.push_str("}\n");
+        }
+        StmtKind::Asm(parts) => {
+            // GNU inline-asm passthrough on the architectures TempleOS
+            // people actually run; a no-op elsewhere so programs still build.
+            out.push_str("#if defined(__x86_64__) || defined(__aarch64__)\n");
+            for part in parts {
+                indent(out, level);
+                writeln!(out, "__asm__ volatile(\"{}\");", escape_c_string(part)).unwrap();
+            }
+            indent(out, level);
+            out.push_str("#endif\n");
+        }
     }
 }
 
 /// Used for the init-clause of a `for` loop, which must render as a
 /// semicolon-free fragment rather than a full indented statement.
 fn emit_stmt_inline(s: &Stmt) -> String {
-    match s {
+    match &s.kind {
         StmtKind::VarDecl {
             ty,
             name,
@@ -730,6 +1004,12 @@ fn emit_stmt_inline(s: &Stmt) -> String {
             }
             if let Some(e) = init {
                 s.push_str(&format!(" = {}", emit_expr(e)));
+            } else if debug_enabled() && array_len.is_none() && !matches!(ty, Type::U0 | Type::I0) {
+                s.push_str(if matches!(ty, Type::Named(_)) {
+                    " = {0}"
+                } else {
+                    " = 0"
+                });
             }
             s
         }
@@ -1048,6 +1328,7 @@ mod tests {
                     array_len: None,
                 }],
                 is_union: false,
+                parent: None,
             }),
         ];
         let c = generate(&program);
@@ -1127,10 +1408,11 @@ mod tests {
                 subject: ExprKind::Ident("v".into()),
                 cases: vec![
                     (Some(1), vec![]),
-                    (Some(2), vec![StmtKind::Break]),
+                    (Some(2), vec![StmtKind::Break.into()]),
                     (None, vec![]),
                 ],
-            }],
+            }
+            .into()],
             is_extern: false,
         })];
         let c = generate(&program);
@@ -1162,7 +1444,8 @@ mod tests {
                     name: "Print".into(),
                     array_len: None,
                     init: None,
-                }],
+                }
+                .into()],
                 is_extern: false,
             }),
         ];
@@ -1182,7 +1465,8 @@ mod tests {
             body: vec![StmtKind::ExprStmt(ExprKind::Call(
                 "Print".into(),
                 vec![ExprKind::StrLit("a\0b".into())],
-            ))],
+            ))
+            .into()],
             is_extern: false,
         })];
         let c = generate(&program);
@@ -1213,7 +1497,7 @@ mod int_literal_tests {
             name: "main".into(),
             ret: Type::I32,
             params: vec![],
-            body: vec![StmtKind::Return(Some(ExprKind::IntLit(0)))],
+            body: vec![StmtKind::Return(Some(ExprKind::IntLit(0))).into()],
             is_extern: false,
         })];
         let (c, report) = generate_with_options(&program, &GenOptions::default());

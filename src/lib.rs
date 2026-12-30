@@ -18,12 +18,35 @@ pub mod typecheck;
 
 /// Compile one self-contained HolyC source (no `#include`/imports) to GNU-compatible C.
 pub fn compile_to_c(source: &str) -> anyhow::Result<String> {
+    compile_to_c_with_options(source, &codegen::GenOptions::default())
+}
+
+/// Like [`compile_to_c`], with explicit code generation options.
+pub fn compile_to_c_with_options(
+    source: &str,
+    options: &codegen::GenOptions,
+) -> anyhow::Result<String> {
     let source = preprocess::preprocess(source)?;
     let tokens = lexer::Lexer::new(&source).tokenize()?;
     let program = parser::Parser::new(tokens).parse_program()?;
     semantic::validate(&program)?;
     typecheck::validate(&program)?;
-    Ok(codegen::generate(&program))
+    Ok(codegen::generate_with_options(&program, options).0)
+}
+
+/// Compile with debugger instrumentation (`GenOptions::debug`): before each
+/// statement the generated C snapshots in-scope locals/params through
+/// `holycc_dbg_var` / `holycc_dbg_var_f` / `holycc_dbg_var_s` and calls
+/// `holycc_dbg_hit(line)` with the 1-based HolyC source line. This is the
+/// entry point the editor's debugger uses.
+pub fn compile_to_c_debug(source: &str) -> anyhow::Result<String> {
+    compile_to_c_with_options(
+        source,
+        &codegen::GenOptions {
+            ssa_opt: false,
+            debug: true,
+        },
+    )
 }
 
 /// Compile a HolyC file (with `import` support) to GNU-compatible C.

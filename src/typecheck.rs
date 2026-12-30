@@ -37,25 +37,52 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
                     required: f.params.iter().take_while(|p| p.default.is_none()).count(),
                 });
             }
-            TopLevel::Class(c) => {
-                classes.insert(
-                    c.name.clone(),
-                    c.fields
-                        .iter()
-                        .map(|f| {
-                            (
-                                f.name.clone(),
-                                if let Some(n) = f.array_len {
-                                    Type::Array(Box::new(f.ty.clone()), n)
-                                } else {
-                                    f.ty.clone()
-                                },
-                            )
-                        })
-                        .collect(),
+            TopLevel::Class(_) => {}
+            TopLevel::Import(_) => {}
+        }
+    }
+    // Class fields include inherited ones (ancestors first). Cycle-safe:
+    // semantic validation rejects cycles, but this pass also stands alone.
+    {
+        let decls: HashMap<&str, &ClassDecl> = program
+            .iter()
+            .filter_map(|item| match item {
+                TopLevel::Class(c) => Some((c.name.as_str(), c)),
+                _ => None,
+            })
+            .collect();
+        fn collect_fields(
+            decls: &HashMap<&str, &ClassDecl>,
+            c: &ClassDecl,
+            seen: &mut std::collections::HashSet<String>,
+            out: &mut HashMap<String, Type>,
+        ) {
+            if !seen.insert(c.name.clone()) {
+                return;
+            }
+            if let Some(parent) = c.parent.as_deref().and_then(|n| decls.get(n)) {
+                collect_fields(decls, parent, seen, out);
+            }
+            for f in &c.fields {
+                out.insert(
+                    f.name.clone(),
+                    if let Some(n) = f.array_len {
+                        Type::Array(Box::new(f.ty.clone()), n)
+                    } else {
+                        f.ty.clone()
+                    },
                 );
             }
-            TopLevel::Import(_) => {}
+        }
+        for c in decls.values() {
+            let mut fields = HashMap::new();
+            collect_fields(
+                &decls,
+                c,
+                &mut std::collections::HashSet::new(),
+                &mut fields,
+            );
+            classes.insert(c.name.clone(), fields);
         }
     }
     for item in program {
@@ -324,7 +351,7 @@ impl Checker<'_> {
     }
     fn stmts(&mut self, ss: &[Stmt]) -> Result<()> {
         for s in ss {
-            match s {
+            match &s.kind {
                 StmtKind::VarDecl {
                     ty,
                     name,
@@ -440,6 +467,8 @@ impl Checker<'_> {
                         self.nested(b)?;
                     }
                 }
+                StmtKind::Lock(body) => self.nested(body)?,
+                StmtKind::Asm(_) => {}
                 StmtKind::Break | StmtKind::Continue | StmtKind::Goto(_) | StmtKind::Label(_) => {}
             }
         }
@@ -490,12 +519,12 @@ fn compatible(a: &Type, b: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fun(ret: Type, body: Vec<Stmt>) -> TopLevel {
+    fn fun(ret: Type, body: Vec<StmtKind>) -> TopLevel {
         TopLevel::Fn(FnDecl {
             name: "f".into(),
             ret,
             params: vec![],
-            body,
+            body: body.into_iter().map(Stmt::from).collect(),
             is_extern: false,
         })
     }

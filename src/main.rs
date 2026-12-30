@@ -305,7 +305,10 @@ fn run(args: Args) -> anyhow::Result<()> {
         .count();
 
     let ssa_on = args.ssa_opt || args.ssa_report;
-    let gen_options = codegen::GenOptions { ssa_opt: ssa_on };
+    let gen_options = codegen::GenOptions {
+        ssa_opt: ssa_on,
+        debug: false,
+    };
     let stage_label = if ssa_on {
         "ssa optimize + codegen"
     } else {
@@ -441,7 +444,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
     if !args.emit_asm && !args.emit_obj {
         command.arg("-lm");
-        if c_source.contains("holycc_spawn(") {
+        if c_source.contains("holycc_spawn(") || c_source.contains("holycc_lock_acquire(") {
             command.arg("-pthread");
         }
         for lib in &args.link_libs {

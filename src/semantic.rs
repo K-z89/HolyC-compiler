@@ -116,6 +116,8 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
         }
     }
 
+    validate_inheritance(program)?;
+
     for item in program {
         if let TopLevel::Fn(f) = item {
             let mut loop_depth = 0usize;
@@ -331,7 +333,7 @@ fn check_stmt_idents(
     fns: &HashMap<&str, &FnDecl>,
 ) -> Result<()> {
     for stmt in stmts {
-        match stmt {
+        match &stmt.kind {
             StmtKind::ExprStmt(e) => {
                 // Paren-less call `Foo;`: only meaningful for a user function
                 // that needs no arguments and is not shadowed by a variable.
@@ -369,6 +371,11 @@ fn check_stmt_idents(
                 scopes.pop();
             }
             StmtKind::Throw(Some(e)) => check_expr_idents(e, function, scopes, known, fns)?,
+            StmtKind::Lock(body) => {
+                scopes.push(HashSet::new());
+                check_stmt_idents(body, function, scopes, known, fns)?;
+                scopes.pop();
+            }
             StmtKind::VarDecl { name, init, .. } => {
                 // As in C, the declared name is already visible inside its own initializer.
                 scopes
@@ -453,6 +460,69 @@ fn check_stmt_idents(
     Ok(())
 }
 
+/// Validate `class Child : Parent`: parent must be a declared class (not a
+/// union, and unions cannot inherit), the chain must be acyclic, and no
+/// field may collide with an ancestor field.
+fn validate_inheritance(program: &[TopLevel]) -> Result<()> {
+    let classes: HashMap<&str, &ClassDecl> = program
+        .iter()
+        .filter_map(|item| match item {
+            TopLevel::Class(c) => Some((c.name.as_str(), c)),
+            _ => None,
+        })
+        .collect();
+    for item in program {
+        let TopLevel::Class(c) = item else { continue };
+        let Some(parent_name) = &c.parent else {
+            continue;
+        };
+        if c.is_union {
+            bail!("union '{}' cannot inherit from '{}'", c.name, parent_name);
+        }
+        let mut ancestor_fields: HashSet<&str> = HashSet::new();
+        let mut seen: HashSet<&str> = [c.name.as_str()].into_iter().collect();
+        let mut current = parent_name.as_str();
+        loop {
+            let Some(parent) = classes.get(current) else {
+                bail!(
+                    "class '{}': parent '{}' is not a declared class",
+                    c.name,
+                    current
+                );
+            };
+            if parent.is_union {
+                bail!(
+                    "class '{}': parent '{}' is a union; only classes can be inherited",
+                    c.name,
+                    current
+                );
+            }
+            if !seen.insert(current) {
+                bail!(
+                    "class '{}': inheritance cycle through '{}'",
+                    c.name,
+                    current
+                );
+            }
+            ancestor_fields.extend(parent.fields.iter().map(|f| f.name.as_str()));
+            match &parent.parent {
+                Some(next) => current = next.as_str(),
+                None => break,
+            }
+        }
+        for field in &c.fields {
+            if ancestor_fields.contains(field.name.as_str()) {
+                bail!(
+                    "class '{}': field '{}' collides with an inherited field",
+                    c.name,
+                    field.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn register<'a>(
     map: &mut HashMap<&'a str, &'static str>,
     name: &'a str,
@@ -521,7 +591,7 @@ fn check_expr_types(expr: &Expr, types: &HashSet<&str>) -> Result<()> {
 
 fn check_stmt_types(stmts: &[Stmt], types: &HashSet<&str>) -> Result<()> {
     for stmt in stmts {
-        match stmt {
+        match &stmt.kind {
             StmtKind::ExprStmt(expr) | StmtKind::Return(Some(expr)) => {
                 check_expr_types(expr, types)?
             }
@@ -566,6 +636,7 @@ fn check_stmt_types(stmts: &[Stmt], types: &HashSet<&str>) -> Result<()> {
                 check_stmt_types(catch_body, types)?;
             }
             StmtKind::Throw(Some(expr)) => check_expr_types(expr, types)?,
+            StmtKind::Lock(body) => check_stmt_types(body, types)?,
             StmtKind::Switch { subject, cases } => {
                 check_expr_types(subject, types)?;
                 for (_, body) in cases {
@@ -586,7 +657,7 @@ fn validate_local_scopes(
     scopes: &mut Vec<HashSet<String>>,
 ) -> Result<()> {
     for stmt in stmts {
-        match stmt {
+        match &stmt.kind {
             StmtKind::VarDecl { name, .. } => {
                 let scope = scopes.last_mut().expect("function scope always exists");
                 if !scope.insert(name.clone()) {
@@ -597,7 +668,7 @@ fn validate_local_scopes(
                     );
                 }
             }
-            StmtKind::Block(body) => {
+            StmtKind::Block(body) | StmtKind::Lock(body) => {
                 scopes.push(HashSet::new());
                 validate_local_scopes(body, function, scopes)?;
                 scopes.pop();
@@ -666,7 +737,7 @@ fn collect_goto_names(
     function: &str,
 ) -> Result<()> {
     for stmt in stmts {
-        match stmt {
+        match &stmt.kind {
             StmtKind::Label(name) => {
                 if !labels.insert(name.clone()) {
                     bail!("function '{}': duplicate label '{}'", function, name);
@@ -677,7 +748,8 @@ fn collect_goto_names(
             }
             StmtKind::While { body, .. }
             | StmtKind::DoWhile { body, .. }
-            | StmtKind::Block(body) => {
+            | StmtKind::Block(body)
+            | StmtKind::Lock(body) => {
                 collect_goto_names(body, labels, gotos, function)?;
             }
             StmtKind::For { init, body, .. } => {
@@ -739,7 +811,7 @@ fn validate_stmts(
     switches: &mut usize,
 ) -> Result<()> {
     for stmt in stmts {
-        match stmt {
+        match &stmt.kind {
             StmtKind::While { body, .. } | StmtKind::DoWhile { body, .. } => {
                 *loops += 1;
                 validate_stmts(body, function, loops, switches)?;
@@ -750,7 +822,7 @@ fn validate_stmts(
                     name,
                     array_len: Some(0),
                     ..
-                }) = init.as_deref()
+                }) = init.as_ref().map(|init| &init.kind)
                 {
                     bail!(
                         "function '{}': local '{}' has a zero-length array",
@@ -762,7 +834,9 @@ fn validate_stmts(
                 validate_stmts(body, function, loops, switches)?;
                 *loops -= 1;
             }
-            StmtKind::Block(body) => validate_stmts(body, function, loops, switches)?,
+            StmtKind::Block(body) | StmtKind::Lock(body) => {
+                validate_stmts(body, function, loops, switches)?
+            }
             StmtKind::Try { body, catch_body } => {
                 validate_stmts(body, function, loops, switches)?;
                 validate_stmts(catch_body, function, loops, switches)?;
@@ -829,12 +903,12 @@ fn validate_stmts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn function(body: Vec<Stmt>) -> TopLevel {
+    fn function(body: Vec<StmtKind>) -> TopLevel {
         TopLevel::Fn(FnDecl {
             name: "Main".into(),
             ret: Type::I64,
             params: vec![],
-            body,
+            body: body.into_iter().map(Stmt::from).collect(),
             is_extern: false,
         })
     }
@@ -887,7 +961,7 @@ mod tests {
     fn accepts_break_inside_loop() {
         let p = vec![function(vec![StmtKind::While {
             cond: ExprKind::BoolLit(true),
-            body: vec![StmtKind::Break],
+            body: vec![StmtKind::Break.into()],
         }])];
         assert!(validate(&p).is_ok());
     }
@@ -1003,7 +1077,8 @@ mod tests {
                 name: "x".into(),
                 array_len: None,
                 init: None,
-            }]),
+            }
+            .into()]),
         ])];
         assert!(validate(&p).is_ok());
     }
@@ -1022,7 +1097,8 @@ mod tests {
                 name: "x".into(),
                 array_len: None,
                 init: None,
-            }],
+            }
+            .into()],
             is_extern: false,
         })];
         assert!(validate(&p)
@@ -1063,7 +1139,7 @@ mod tests {
             is_extern: false,
         })
     }
-    fn var(name: &str) -> Stmt {
+    fn var(name: &str) -> StmtKind {
         StmtKind::VarDecl {
             ty: Type::I64,
             name: name.into(),
@@ -1103,10 +1179,10 @@ mod tests {
     #[test]
     fn for_body_may_shadow_the_loop_variable() {
         let p = vec![function(vec![StmtKind::For {
-            init: Some(Box::new(var("i"))),
+            init: Some(Box::new(var("i").into())),
             cond: None,
             step: None,
-            body: vec![var("i")],
+            body: vec![var("i").into()],
         }])];
         assert!(validate(&p).is_ok());
     }
@@ -1115,7 +1191,10 @@ mod tests {
     fn cases_of_one_switch_share_a_scope() {
         let p = vec![function(vec![StmtKind::Switch {
             subject: ExprKind::IntLit(1),
-            cases: vec![(Some(1), vec![var("x")]), (Some(2), vec![var("x")])],
+            cases: vec![
+                (Some(1), vec![var("x").into()]),
+                (Some(2), vec![var("x").into()]),
+            ],
         }])];
         assert!(validate(&p)
             .unwrap_err()
@@ -1126,12 +1205,15 @@ mod tests {
     #[test]
     fn rejects_zero_length_array_in_for_init() {
         let p = vec![function(vec![StmtKind::For {
-            init: Some(Box::new(StmtKind::VarDecl {
-                ty: Type::I64,
-                name: "a".into(),
-                array_len: Some(0),
-                init: None,
-            })),
+            init: Some(Box::new(
+                StmtKind::VarDecl {
+                    ty: Type::I64,
+                    name: "a".into(),
+                    array_len: Some(0),
+                    init: None,
+                }
+                .into(),
+            )),
             cond: None,
             step: None,
             body: vec![],

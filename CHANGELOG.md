@@ -1,5 +1,25 @@
 ## Unreleased
 
+## 11.0.0 — the little temple: DolDoc, graphics, oracle, music, debugger
+
+- Language: class inheritance (`class Child : Parent`, flattened prefix
+  layout, cycle/collision validation), `lock { ... }` and prefix `lock`
+  (global recursive mutex, released on break/continue/return/goto/throw),
+  inline `asm { "..." }` / `asm("...")` (GNU passthrough, arch-guarded).
+- Runtime: TempleOS graphics (`GrClear/GrPlot/GrLine/GrRect/GrCircle/GrText`,
+  16 color constants), `Play("C4 E4 G4")` music, `Beep(freq, ms)`, and the
+  Oracle (`GodWord()` / `GodWords(n)`, ~256-word list). Graphics/music emit
+  an OSC protocol only under the editor (`HOLYCC_EDITOR`) and are silent
+  no-ops in a terminal.
+- Editor: 640×480 16-color Temple Screen canvas (save PNG), WebAudio music
+  playback, Oracle button, DolDoc (.DD) split preview with sprites and
+  runnable HolyC blocks, visual debugger (gutter breakpoints, step/continue,
+  live variables via compiler instrumentation), minimap, code folding,
+  symbol panel, share-by-link.
+- Debugger backend: `GenOptions.debug` + `compile_to_c_debug`, statement
+  line tracking, `/api/debug/start|poll|command` sessions.
+- 179 tests passing; fmt/clippy clean.
+
 ## 10.9.0 — web editor (`holycc editor`)
 
 - Added `holycc editor [--port 7777] [--no-open] [--cc cc]`: the compiler

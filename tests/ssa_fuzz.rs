@@ -114,10 +114,16 @@ fn ssa_opt_never_changes_program_output() {
         let off = holyc_compiler::compile_file_to_c_with_options(
             &hc,
             &[],
-            &holyc_compiler::codegen::GenOptions { ssa_opt: false },
+            &holyc_compiler::codegen::GenOptions {
+                ssa_opt: false,
+                ..Default::default()
+            },
         )
         .unwrap_or_else(|e| panic!("seed {seed}: compile failed: {e}\n{src}"));
-        let on_opts = holyc_compiler::codegen::GenOptions { ssa_opt: true };
+        let on_opts = holyc_compiler::codegen::GenOptions {
+            ssa_opt: true,
+            ..Default::default()
+        };
         let on = holyc_compiler::compile_file_to_c_with_options(&hc, &[], &on_opts).unwrap();
         if on != off {
             rewritten += 1;

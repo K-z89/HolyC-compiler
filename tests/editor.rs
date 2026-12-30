@@ -127,3 +127,108 @@ fn unknown_route_is_404() {
     let (status, _) = request("GET", "/api/nope", None);
     assert_eq!(status, 404);
 }
+
+#[test]
+fn run_emits_templeos_graphics_osc() {
+    // /api/run sets HOLYCC_EDITOR=1, so Gr* calls reach stdout as OSC.
+    let source = "I32 main()\n{\n    GrClear(LTBLUE);\n    GrPlot(10, 20, YELLOW);\n    Play(\"C4 E4 G4\");\n    Print(\"drawn\\n\");\n    return 0;\n}\n";
+    let (status, body) = request("POST", "/api/run", Some(&json_body(source)));
+    assert_eq!(status, 200);
+    assert!(body.contains("\\u001b]holycc;clear;9\\u0007"), "{body}");
+    assert!(
+        body.contains("\\u001b]holycc;plot;10;20;14\\u0007"),
+        "{body}"
+    );
+    assert!(
+        body.contains("\\u001b]holycc;play;C4 E4 G4\\u0007"),
+        "{body}"
+    );
+    assert!(body.contains("drawn"), "{body}");
+}
+
+/// Pull `"session":"..."` out of a debug/start response.
+fn session_id(body: &str) -> String {
+    let start = body.find("\"session\":\"").expect("session id") + "\"session\":\"".len();
+    let rest = &body[start..];
+    rest[..rest.find('"').expect("session id end")].to_string()
+}
+
+/// Poll until `needle` appears in the response (or panic after ~15s).
+fn poll_until(session: &str, needle: &str) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let mut last = String::new();
+    let mut accumulated = String::new();
+    while std::time::Instant::now() < deadline {
+        let (status, body) = request("GET", &format!("/api/debug/poll?session={session}"), None);
+        assert_eq!(status, 200, "{body}");
+        accumulated.push_str(&body);
+        last = body;
+        if accumulated.contains(needle) {
+            return accumulated;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for {needle:?}; last poll: {last}");
+}
+
+fn debug_command(session: &str, command: &str) {
+    let body = format!("{{\"session\":\"{session}\",\"command\":\"{command}\"}}");
+    let (status, response) = request("POST", "/api/debug/command", Some(&body));
+    assert_eq!(status, 200, "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+}
+
+#[test]
+fn debug_session_pauses_steps_and_finishes() {
+    // Line 4 is the breakpoint: x is still 41 there; stepping to line 5
+    // shows x == 42; continuing runs to a clean exit.
+    let source = "I32 main()\n{\n    I64 x = 41;\n    x = x + 1;\n    Print(\"x=%lld\\n\", x);\n    return 0;\n}\n";
+    let body = format!(
+        "{{\"source\":\"{}\",\"breakpoints\":[4]}}",
+        editor::json_escape(source)
+    );
+    let (status, response) = request("POST", "/api/debug/start", Some(&body));
+    assert_eq!(status, 200, "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    let session = session_id(&response);
+
+    let paused = poll_until(&session, "\"paused\":true");
+    assert!(paused.contains("\"line\":4"), "{paused}");
+    assert!(
+        paused.contains("\"name\":\"x\",\"value\":\"41\""),
+        "{paused}"
+    );
+
+    debug_command(&session, "step");
+    let stepped = poll_until(&session, "\"line\":5");
+    assert!(
+        stepped.contains("\"name\":\"x\",\"value\":\"42\""),
+        "{stepped}"
+    );
+
+    debug_command(&session, "continue");
+    let finished = poll_until(&session, "\"exit_code\":0");
+    assert!(finished.contains("x=42"), "{finished}");
+    assert!(finished.contains("\"running\":false"), "{finished}");
+}
+
+#[test]
+fn debug_start_reports_compile_errors_and_unknown_sessions() {
+    let body = format!(
+        "{{\"source\":\"{}\",\"breakpoints\":[1]}}",
+        editor::json_escape("I32 main() { return UndefinedThing; }")
+    );
+    let (status, response) = request("POST", "/api/debug/start", Some(&body));
+    assert_eq!(status, 200, "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+    assert!(response.contains("\"stage\":\"compile\""), "{response}");
+
+    let (status, _) = request("GET", "/api/debug/poll?session=nope", None);
+    assert_eq!(status, 404);
+    let (status, _) = request(
+        "POST",
+        "/api/debug/command",
+        Some("{\"session\":\"nope\",\"command\":\"step\"}"),
+    );
+    assert_eq!(status, 404);
+}

@@ -99,7 +99,7 @@ fn eligible_variables(f: &FnDecl) -> (HashSet<String>, HashSet<String>) {
 
 fn scan_stmts(stmts: &[Stmt], info: &mut ScanInfo) {
     for s in stmts {
-        match s {
+        match &s.kind {
             StmtKind::ExprStmt(e) => scan_expr(e, info),
             StmtKind::VarDecl {
                 ty,
@@ -154,7 +154,8 @@ fn scan_stmts(stmts: &[Stmt], info: &mut ScanInfo) {
             | StmtKind::Continue
             | StmtKind::Goto(_)
             | StmtKind::Label(_) => {}
-            StmtKind::Block(b) => scan_stmts(b, info),
+            StmtKind::Block(b) | StmtKind::Lock(b) => scan_stmts(b, info),
+            StmtKind::Asm(_) => {}
             StmtKind::Try { body, catch_body } => {
                 scan_stmts(body, info);
                 scan_stmts(catch_body, info);
@@ -310,7 +311,7 @@ fn assign_parts(e: &Expr, vars: &HashSet<String>) -> Option<(String, Expr)> {
 }
 
 fn is_eligible_stmt(s: &Stmt, vars: &HashSet<String>) -> bool {
-    match s {
+    match &s.kind {
         StmtKind::VarDecl {
             ty: Type::I64,
             name,
@@ -356,7 +357,8 @@ fn optimize_nested(
     counter: &mut usize,
     report: &mut SsaPassReport,
 ) -> Stmt {
-    match s {
+    let line = s.line;
+    let kind = match s.kind {
         StmtKind::If {
             cond,
             then_branch,
@@ -391,6 +393,7 @@ fn optimize_nested(
             body: optimize_stmts(body, vars, reserved, counter, report),
         },
         StmtKind::Block(b) => StmtKind::Block(optimize_stmts(b, vars, reserved, counter, report)),
+        StmtKind::Lock(b) => StmtKind::Lock(optimize_stmts(b, vars, reserved, counter, report)),
         StmtKind::Switch { subject, cases } => {
             let cases: Vec<_> = cases
                 .into_iter()
@@ -399,7 +402,8 @@ fn optimize_nested(
             StmtKind::Switch { subject, cases }
         }
         other => other,
-    }
+    };
+    Stmt::new(kind, line)
 }
 
 fn flush_run(
@@ -579,7 +583,7 @@ fn rewrite_run(
 ) -> Option<(Vec<Stmt>, OptimizationStats)> {
     let mut low = Lowering::default();
     for s in stmts {
-        match s {
+        match &s.kind {
             StmtKind::VarDecl { name, init, .. } => {
                 let value = match init {
                     Some(e) => low.lower(e)?.into_rvalue(),
@@ -642,6 +646,7 @@ fn rewrite_run(
 
     let mut exprs: HashMap<ValueId, Expr> = HashMap::new();
     let mut new_stmts: Vec<Stmt> = Vec::new();
+    let run_line = stmts.first().map_or(0, |s| s.line);
     // Use a local counter so a failed rewrite does not consume temp names.
     let mut local = *counter;
     for ins in &ssa.blocks[0].instructions {
@@ -657,12 +662,15 @@ fn rewrite_run(
                 let l = operand_expr(lhs, &exprs)?;
                 let r = operand_expr(rhs, &exprs)?;
                 let name = fresh_temp(&mut local, reserved)?;
-                new_stmts.push(StmtKind::VarDecl {
-                    ty: Type::I64,
-                    name: name.clone(),
-                    array_len: None,
-                    init: Some(ExprKind::Binary(ast_op(*op), Box::new(l), Box::new(r))),
-                });
+                new_stmts.push(Stmt::new(
+                    StmtKind::VarDecl {
+                        ty: Type::I64,
+                        name: name.clone(),
+                        array_len: None,
+                        init: Some(ExprKind::Binary(ast_op(*op), Box::new(l), Box::new(r))),
+                    },
+                    run_line,
+                ));
                 exprs.insert(ins.result, ExprKind::Ident(name));
             }
             InstructionKind::Phi { .. } => return None,
@@ -691,12 +699,15 @@ fn rewrite_run(
     }
     for var in &low.assigned_order {
         if let Some(tmp) = protect.get(var) {
-            new_stmts.push(StmtKind::VarDecl {
-                ty: Type::I64,
-                name: tmp.clone(),
-                array_len: None,
-                init: Some(ExprKind::Ident(var.clone())),
-            });
+            new_stmts.push(Stmt::new(
+                StmtKind::VarDecl {
+                    ty: Type::I64,
+                    name: tmp.clone(),
+                    array_len: None,
+                    init: Some(ExprKind::Ident(var.clone())),
+                },
+                run_line,
+            ));
         }
     }
 
@@ -713,17 +724,23 @@ fn rewrite_run(
             other => other,
         };
         if declared {
-            new_stmts.push(StmtKind::VarDecl {
-                ty: Type::I64,
-                name: var,
-                array_len: None,
-                init: Some(e),
-            });
+            new_stmts.push(Stmt::new(
+                StmtKind::VarDecl {
+                    ty: Type::I64,
+                    name: var,
+                    array_len: None,
+                    init: Some(e),
+                },
+                run_line,
+            ));
         } else {
-            new_stmts.push(StmtKind::ExprStmt(ExprKind::Assign(
-                Box::new(ExprKind::Ident(var)),
-                Box::new(e),
-            )));
+            new_stmts.push(Stmt::new(
+                StmtKind::ExprStmt(ExprKind::Assign(
+                    Box::new(ExprKind::Ident(var)),
+                    Box::new(e),
+                )),
+                run_line,
+            ));
         }
     }
     *counter = local;
@@ -784,7 +801,7 @@ mod tests {
 
     fn exec(stmts: &[Stmt], env: &mut HashMap<String, i64>) {
         for s in stmts {
-            match s {
+            match &s.kind {
                 StmtKind::VarDecl { name, init, .. } => {
                     let v = init.as_ref().map_or(0, |e| eval(e, env));
                     env.insert(name.clone(), v);
@@ -833,9 +850,10 @@ mod tests {
             array_len: None,
             init: e,
         }
+        .into()
     }
     fn assign(n: &str, e: Expr) -> Stmt {
-        StmtKind::ExprStmt(ExprKind::Assign(Box::new(id(n)), Box::new(e)))
+        StmtKind::ExprStmt(ExprKind::Assign(Box::new(id(n)), Box::new(e))).into()
     }
     fn func(params: &[&str], body: Vec<Stmt>) -> FnDecl {
         FnDecl {
@@ -889,7 +907,7 @@ mod tests {
             .body
             .iter()
             .filter(|s| {
-                matches!(s, StmtKind::VarDecl { name, .. } if name.starts_with("holycc_ssa_tmp"))
+                matches!(&s.kind, StmtKind::VarDecl { name, .. } if name.starts_with("holycc_ssa_tmp"))
             })
             .count();
         assert_eq!(temps, 1, "one multiplication should remain: {:?}", g.body);
@@ -909,7 +927,7 @@ mod tests {
         let (g, report) = optimized(&f);
         assert_eq!(report.runs_rewritten, 1);
         assert!(g.body.iter().any(
-            |s| matches!(s, StmtKind::VarDecl { name, init: Some(ExprKind::IntLit(25)), .. } if name == "c")
+            |s| matches!(&s.kind, StmtKind::VarDecl { name, init: Some(ExprKind::IntLit(25)), .. } if name == "c")
         ));
         same_behaviour(&f, &[]);
     }
@@ -935,14 +953,13 @@ mod tests {
         );
         let (g, report) = optimized(&f);
         assert_eq!(report.runs_rewritten, 1);
-        assert!(g
-            .body
-            .iter()
-            .any(|s| matches!(s, StmtKind::VarDecl { name, .. } if name == "holycc_ssa_tmp0")));
+        assert!(g.body.iter().any(
+            |s| matches!(&s.kind, StmtKind::VarDecl { name, .. } if name == "holycc_ssa_tmp0")
+        ));
         let generated: Vec<_> = g
             .body
             .iter()
-            .filter_map(|s| match s {
+            .filter_map(|s| match &s.kind {
                 StmtKind::VarDecl { name, .. } if name.starts_with("holycc_ssa_tmp") => Some(name),
                 _ => None,
             })
@@ -987,7 +1004,7 @@ mod tests {
         let (g, _) = optimized(&f);
         let has_div = g.body.iter().any(|s| {
             matches!(
-                s,
+                &s.kind,
                 StmtKind::VarDecl {
                     init: Some(ExprKind::Binary(BinOp::Div, _, _)),
                     ..
@@ -1008,7 +1025,10 @@ mod tests {
 
     #[test]
     fn duplicate_names_are_excluded() {
-        let f = func(&["x"], vec![StmtKind::Block(vec![decl("x", Some(lit(1)))])]);
+        let f = func(
+            &["x"],
+            vec![StmtKind::Block(vec![decl("x", Some(lit(1)))]).into()],
+        );
         assert!(!eligible_variables(&f).0.contains("x"));
     }
 
@@ -1084,18 +1104,24 @@ mod tests {
                         let target = visible[rng.below(visible.len() as u64) as usize].clone();
                         let op = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::BitXor]
                             [rng.below(4) as usize];
-                        body.push(StmtKind::ExprStmt(ExprKind::CompoundAssign(
-                            op,
-                            Box::new(id(&target)),
-                            Box::new(random_expr(&mut rng, &visible, 2)),
-                        )));
+                        body.push(
+                            StmtKind::ExprStmt(ExprKind::CompoundAssign(
+                                op,
+                                Box::new(id(&target)),
+                                Box::new(random_expr(&mut rng, &visible, 2)),
+                            ))
+                            .into(),
+                        );
                     }
                     _ => {
                         let target = visible[rng.below(visible.len() as u64) as usize].clone();
-                        body.push(StmtKind::ExprStmt(ExprKind::PostIncDec(
-                            Box::new(id(&target)),
-                            rng.below(2) == 0,
-                        )));
+                        body.push(
+                            StmtKind::ExprStmt(ExprKind::PostIncDec(
+                                Box::new(id(&target)),
+                                rng.below(2) == 0,
+                            ))
+                            .into(),
+                        );
                     }
                 }
             }
