@@ -519,6 +519,29 @@ impl Parser {
                 self.expect(&Tok::RBrace)?;
                 Ok(StmtKind::Switch { subject, cases })
             }
+            Tok::KwTry => {
+                self.bump();
+                let body = self.parse_block()?;
+                self.expect(&Tok::KwCatch)?;
+                let catch_body = self.parse_block()?;
+                Ok(StmtKind::Try { body, catch_body })
+            }
+            Tok::KwThrow => {
+                self.bump();
+                // `throw;` rethrows; `throw(expr);` and `throw expr;` throw a value.
+                let value = if *self.peek() == Tok::Semi {
+                    None
+                } else if *self.peek() == Tok::LParen {
+                    self.bump();
+                    let v = self.parse_expr()?;
+                    self.expect(&Tok::RParen)?;
+                    Some(v)
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                self.expect(&Tok::Semi)?;
+                Ok(StmtKind::Throw(value))
+            }
             Tok::Str(_) => {
                 // HolyC: a bare string statement is an implicit Print call.
                 //   "x = %d\n", x;   ==>   Print("x = %d\n", x);
@@ -1036,6 +1059,27 @@ impl Parser {
                     let e = self.parse_expr()?;
                     self.expect(&Tok::RParen)?;
                     return Ok(ExprKind::SizeOfExpr(Box::new(e)));
+                }
+                if name == "Spawn" && *self.peek() == Tok::LParen {
+                    // Spawn(FuncName, arg) / Spawn(&FuncName, arg) / Spawn(FuncName)
+                    self.bump();
+                    if *self.peek() == Tok::Amp {
+                        self.bump();
+                    }
+                    let target = self.ident_name().map_err(|_| {
+                        anyhow::anyhow!(
+                            "line {}: Spawn expects a function name, e.g. Spawn(Worker, 42)",
+                            self.line()
+                        )
+                    })?;
+                    let arg = if *self.peek() == Tok::Comma {
+                        self.bump();
+                        Some(Box::new(self.parse_expr()?))
+                    } else {
+                        None
+                    };
+                    self.expect(&Tok::RParen)?;
+                    return Ok(ExprKind::Spawn(target, arg));
                 }
                 if *self.peek() == Tok::LParen {
                     self.bump();

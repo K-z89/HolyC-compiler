@@ -100,6 +100,14 @@ pub enum StmtKind {
         subject: Expr,
         cases: Vec<(Option<i64>, Vec<Stmt>)>,
     }, // None = default
+    /// TempleOS-style exception handler: `try { ... } catch { ... }`.
+    /// Inside `catch_body` the thrown value is readable as `except_argv` (I64).
+    Try {
+        body: Vec<Stmt>,
+        catch_body: Vec<Stmt>,
+    },
+    /// `throw(expr);`, or bare `throw;` to rethrow the current exception.
+    Throw(Option<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +130,10 @@ pub enum ExprKind {
     Deref(Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
     Cast(Type, Box<Expr>),
+    /// `Spawn(FuncName, arg)` / `Spawn(&FuncName, arg)`: run a user function
+    /// (zero or one parameter) on a new thread; evaluates to an I64 handle
+    /// that `Wait(handle)` joins.
+    Spawn(String, Option<Box<Expr>>),
     SizeOf(Type),
     SizeOfExpr(Box<Expr>),
 }

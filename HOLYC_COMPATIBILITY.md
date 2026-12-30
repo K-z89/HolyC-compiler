@@ -39,12 +39,12 @@ code-generation and runtime work where applicable.
 
 | Area | Missing or incomplete capability | Suggested implementation |
 |---|---|---|
-| Preprocessor | Token stringification/pasting, `#if` expression evaluation, `#elif`, include guards with canonical file identity and expansion backtraces | Add source maps, macro backtraces, stringification/pasting, and conditional-expression parsing |
+| Preprocessor | `#if` expression evaluation, `#elif`, include guards with canonical file identity and expansion backtraces (stringification `#param` and token pasting `a##b` implemented in 10.8.0) | Add source maps, macro backtraces and conditional-expression parsing |
 | Control flow | `goto` and labels | Implemented; labels and gotos are validated within each function and emit C labels |
 | Switch | HolyC range cases (`start...end`) | Implemented with a 10,000-value guard |
-| Exceptions | `try`/`catch`/`throw` | Define portable semantics first; do not map to C exceptions implicitly |
+| Exceptions | Implemented in 10.8.0: `try`/`catch`/`throw(expr)`/`throw;` rethrow, `except_argv` (`I64`) in `catch`, lowered to `setjmp`/`longjmp` with a thread-local handler stack; uncaught throw prints and exits nonzero. Locals modified in `try` and read in `catch` may be stale (setjmp rule) | — |
 | Aggregates | Class inheritance and richer aggregate semantics | Type graph, layout rules, member lookup and compatibility tests |
-| Concurrency | `Spawn`, `lock`, tasking primitives | Runtime scheduler/locking API with documented portability limits |
+| Concurrency | `Spawn(Func, arg)`/`Spawn(&Func, arg)` + `Wait(handle)` implemented in 10.8.0 on pthreads (target: zero or one non-`F64` parameter); `lock` and TempleOS tasking primitives still missing | Locking API with documented portability limits |
 | Assembly | `asm { ... }` | Target-specific backend or carefully constrained compiler passthrough |
 | Runtime | TempleOS graphics, windowing, sound, keyboard and device APIs | Separate portable shim and optional TempleOS-native backend |
 | Execution model | Ring-0 operations and immediate JIT-style execution | Out of scope for the portable C99 backend; requires a distinct execution target |
@@ -53,7 +53,7 @@ code-generation and runtime work where applicable.
 
 ## Recommended implementation order
 
-1. **Preprocessor correctness:** macro stringification/pasting, `#if`/`#elif`, source maps and recursive expansion backtraces.
+1. **Preprocessor correctness:** `#if`/`#elif`, source maps and recursive expansion backtraces (stringification/pasting done in 10.8.0).
 2. **Core language control flow:** remaining HolyC-specific switch and call forms.
 3. **Type system:** typed AST, conversion checking, pointer and aggregate rules.
 4. **Runtime expansion:** portable string/memory/math/file APIs and deterministic
@@ -77,7 +77,7 @@ it is safe or meaningful to emulate on a normal hosted operating system.
 ## Next implementation priorities (not yet implemented)
 
 1. **Language conformance:** function-call statement shorthand and remaining HolyC control-flow forms.
-2. **Runtime semantics:** investigate `Spawn` and `lock` against documented HolyC behavior before designing portable thread abstractions. Avoid pretending POSIX threads are identical to TempleOS task semantics.
+2. **Runtime semantics:** `Spawn`/`Wait` landed in 10.8.0 on POSIX threads; `lock` remains. POSIX threads are not identical to TempleOS task semantics and are not presented as such.
 3. **Compiler architecture:** introduce a verified typed intermediate representation before adding more optimization passes. Keep source locations through lowering, add pass verification, and support deterministic IR dumps.
 4. **Developer experience:** structured diagnostics, JSON build reports, LSP (diagnostics, hover, definition/references), formatter, REPL and debugger integration.
 5. **Optimization and targets:** optimization remarks, benchmark suite, profile-guided optimization, then an optional LLVM backend. LLVM/MLIR are inspirations, not drop-in dependencies; the existing C99 backend remains the portable baseline.

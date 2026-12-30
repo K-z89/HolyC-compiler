@@ -1,6 +1,6 @@
 use holyc_compiler::{ast, codegen, imports, lexer, parser, semantic, typecheck};
 
-use clap::Parser as ClapParser;
+use clap::{Parser as ClapParser, Subcommand};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
@@ -30,10 +30,18 @@ fn banner() {
 /// Pipeline: HolyC source -> lex -> parse -> AST -> generate GNU-compatible C -> invoke
 /// the system C compiler (gcc/clang) to produce a native binary.
 #[derive(ClapParser, Debug)]
-#[command(name = "holycc", version, about)]
+#[command(
+    name = "holycc",
+    version,
+    about,
+    args_conflicts_with_subcommands = true
+)]
 struct Args {
-    /// Input .HC (HolyC) source file
-    input: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command_>,
+
+    /// Input .HC (HolyC) source file (or `holycc repl` for the interactive shell)
+    input: Option<PathBuf>,
 
     /// Output binary path (default: input file name without extension)
     #[arg(short, long)]
@@ -133,6 +141,16 @@ struct Args {
     ssa_report: bool,
 }
 
+#[derive(Subcommand, Debug)]
+enum Command_ {
+    /// Interactive HolyC shell: type declarations and statements, see them run
+    Repl {
+        /// C compiler to invoke (default: cc)
+        #[arg(long, default_value = "cc")]
+        cc: String,
+    },
+}
+
 fn stage<T>(quiet: bool, label: &str, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     let t0 = Instant::now();
     let result = f();
@@ -155,6 +173,17 @@ fn main() {
 }
 
 fn run(args: Args) -> anyhow::Result<()> {
+    if let Some(Command_::Repl { cc }) = &args.command {
+        return holyc_compiler::repl::run_repl(cc);
+    }
+    let Some(input) = args.input.clone() else {
+        anyhow::bail!("missing input file; usage: holycc <file.HC> [options], or `holycc repl` for the interactive shell");
+    };
+    // From here on `args.input` is known present; shadow with the path.
+    let args = Args {
+        input: Some(input),
+        ..args
+    };
     if !args.quiet {
         banner();
     }
@@ -162,8 +191,12 @@ fn run(args: Args) -> anyhow::Result<()> {
     let overall = Instant::now();
 
     let source = stage(args.quiet, "read source", || {
-        std::fs::read_to_string(&args.input)
-            .map_err(|e| anyhow::anyhow!("failed to read {}: {e}", args.input.display()))
+        std::fs::read_to_string(args.input.as_ref().unwrap()).map_err(|e| {
+            anyhow::anyhow!(
+                "failed to read {}: {e}",
+                args.input.as_ref().unwrap().display()
+            )
+        })
     })?;
     let line_count = holyc_compiler::preprocess::source_line_count(&source);
     let source = stage(args.quiet, "preprocess", || {
@@ -210,11 +243,16 @@ fn run(args: Args) -> anyhow::Result<()> {
     // cycles and re-importing the same file twice.
     let base_dir = args
         .input
+        .as_ref()
+        .unwrap()
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_default();
     let mut visited = std::collections::HashSet::new();
-    visited.insert(std::fs::canonicalize(&args.input).unwrap_or_else(|_| args.input.clone()));
+    visited.insert(
+        std::fs::canonicalize(args.input.as_ref().unwrap())
+            .unwrap_or_else(|_| args.input.clone().unwrap()),
+    );
     let program = stage(args.quiet, "resolve imports", || {
         imports::resolve_imports(program, &base_dir, &args.include_dirs, &mut visited)
     })?;
@@ -300,7 +338,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     if let Some(report_path) = &args.build_report {
         let report = format!(
             "{{\n  \"holycc_version\": \"{}\",\n  \"input\": \"{}\",\n  \"backend\": \"gnu-c11\",\n  \"c_compiler\": \"{}\",\n  \"source_lines\": {},\n  \"tokens\": {},\n  \"functions\": {},\n  \"generated_c_bytes\": {}\n}}\n",
-            env!("CARGO_PKG_VERSION"), json_escape(&args.input.display().to_string()),
+            env!("CARGO_PKG_VERSION"), json_escape(&args.input.as_ref().unwrap().display().to_string()),
             json_escape(&args.cc), line_count, tok_count, fn_count, c_source.len()
         );
         std::fs::write(report_path, report).map_err(|e| {
@@ -311,7 +349,7 @@ fn run(args: Args) -> anyhow::Result<()> {
         })?;
     }
 
-    let c_path = args.input.with_extension("gen.c");
+    let c_path = args.input.as_ref().unwrap().with_extension("gen.c");
     stage(args.quiet, "write generated C", || {
         std::fs::write(&c_path, &c_source).map_err(|e| anyhow::anyhow!("{e}"))
     })?;
@@ -332,7 +370,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
 
     let out_path = args.output.unwrap_or_else(|| {
-        let stem = args.input.file_stem().unwrap_or_default();
+        let stem = args.input.as_ref().unwrap().file_stem().unwrap_or_default();
         match (args.emit_asm, args.emit_obj) {
             (true, _) => PathBuf::from(stem).with_extension("s"),
             (_, true) => PathBuf::from(stem).with_extension("o"),
@@ -387,6 +425,9 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
     if !args.emit_asm && !args.emit_obj {
         command.arg("-lm");
+        if c_source.contains("holycc_spawn(") {
+            command.arg("-pthread");
+        }
         for lib in &args.link_libs {
             if lib.is_empty()
                 || !lib

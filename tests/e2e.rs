@@ -36,6 +36,7 @@ fn check_examples(ssa_opt: bool) {
             .args(["-std=gnu11", "-w"])
             .arg(&c_path)
             .arg("-lm")
+            .arg("-pthread")
             .arg("-o")
             .arg(&exe)
             .output()

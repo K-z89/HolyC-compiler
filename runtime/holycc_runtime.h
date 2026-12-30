@@ -6,6 +6,8 @@
 #include <strings.h>
 #include <unistd.h>
 #include <errno.h>
+#include <setjmp.h>
+#include <pthread.h>
 
 /* -- I/O -- */
 #define Print printf
@@ -126,6 +128,70 @@ static inline I64 HC_RandRange(I64 lo, I64 hi) {
                           } } while (0)
 #define DbgPrint(...)    fprintf(stderr, __VA_ARGS__)
 #define Swap(T, a, b)    do { T holycc_tmp_ = (a); (a) = (b); (b) = holycc_tmp_; } while (0)
+
+/* -- exceptions: try/catch/throw (TempleOS-style) --
+   `throw(value)` unwinds to the nearest enclosing `try` in this thread;
+   inside `catch` the value is readable as `except_argv` (I64, TempleOS's
+   Fs->except_argv). A bare `throw;` rethrows. An uncaught throw prints the
+   value and exits nonzero. Implemented with setjmp/longjmp, so the usual
+   C rule applies: non-volatile locals modified inside `try` and read in
+   `catch` may hold stale values after unwinding; prefer globals, heap or
+   except_argv for data that must cross the handler. */
+typedef struct HolyCCExcept {
+    jmp_buf buf;
+    struct HolyCCExcept *prev;
+} HolyCCExcept;
+static _Thread_local HolyCCExcept *holycc_except_top;
+static _Thread_local I64 holycc_except_value;
+static _Noreturn void holycc_throw(I64 value) {
+    holycc_except_value = value;
+    if (holycc_except_top) {
+        longjmp(holycc_except_top->buf, 1);
+    }
+    /* Uncaught: show the number, plus the packed characters when the value
+       looks like a TempleOS multi-char constant such as 'DivZero'. */
+    char text[9];
+    int n = 0, printable = value != 0;
+    U64 bits = (U64)value;
+    while (bits && n < 8) {
+        unsigned char c = (unsigned char)(bits & 0xff);
+        if (c < 32 || c > 126) { printable = 0; break; }
+        text[n++] = (char)c;
+        bits >>= 8;
+    }
+    text[n] = '\0';
+    if (printable && n > 0)
+        fprintf(stderr, "Unhandled exception: '%s' (%lld)\n", text, (long long)value);
+    else
+        fprintf(stderr, "Unhandled exception: %lld\n", (long long)value);
+    exit(1);
+}
+
+/* -- concurrency: Spawn(Func, arg) / Wait(handle) --
+   Spawn runs a HolyC function (zero or one parameter) on a new POSIX
+   thread and returns an opaque I64 handle; Wait joins it and frees the
+   handle. This is a portable approximation of TempleOS tasking, not a
+   ring-0 task. Generated code links -pthread when Spawn is used. */
+typedef struct HolyCCSpawn {
+    pthread_t thread;
+} HolyCCSpawn;
+static inline I64 holycc_spawn(void *(*fn)(void *), I64 arg) {
+    HolyCCSpawn *handle = (HolyCCSpawn *)malloc(sizeof(*handle));
+    if (!handle) return 0;
+    if (pthread_create(&handle->thread, NULL, fn, (void *)(intptr_t)arg) != 0) {
+        free(handle);
+        return 0;
+    }
+    return (I64)(intptr_t)handle;
+}
+static inline I64 holycc_wait(I64 handle_value) {
+    HolyCCSpawn *handle = (HolyCCSpawn *)(intptr_t)handle_value;
+    if (!handle) return -1;
+    int rc = pthread_join(handle->thread, NULL);
+    free(handle);
+    return rc == 0 ? 0 : -1;
+}
+#define Wait(handle) holycc_wait((I64)(handle))
 
 /* -- sorting / searching over plain arrays --
    (qsort's comparator takes `const void*`, so user comparators written in

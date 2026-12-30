@@ -110,6 +110,11 @@ fn fold_stmt(s: Stmt) -> Stmt {
             subject: fold_expr(subject),
             cases: cases.into_iter().map(|(l, b)| (l, fold_stmts(b))).collect(),
         },
+        StmtKind::Try { body, catch_body } => StmtKind::Try {
+            body: fold_stmts(body),
+            catch_body: fold_stmts(catch_body),
+        },
+        StmtKind::Throw(v) => StmtKind::Throw(v.map(fold_expr)),
         other @ (StmtKind::Break | StmtKind::Continue | StmtKind::Goto(_) | StmtKind::Label(_)) => {
             other
         }
@@ -173,6 +178,7 @@ fn fold_expr(e: Expr) -> Expr {
         ExprKind::Call(name, args) => {
             ExprKind::Call(name, args.into_iter().map(fold_expr).collect())
         }
+        ExprKind::Spawn(name, arg) => ExprKind::Spawn(name, arg.map(|a| Box::new(fold_expr(*a)))),
         ExprKind::Index(e, i) => ExprKind::Index(Box::new(fold_expr(*e)), Box::new(fold_expr(*i))),
         ExprKind::Field(e, n) => ExprKind::Field(Box::new(fold_expr(*e)), n),
         ExprKind::ArrowField(e, n) => ExprKind::ArrowField(Box::new(fold_expr(*e)), n),

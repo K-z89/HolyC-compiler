@@ -171,16 +171,16 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
                     .collect::<HashSet<_>>()];
                 for p in &f.params {
                     if let Some(d) = &p.default {
-                        check_expr_idents(d, &f.name, &scopes, &known)?;
+                        check_expr_idents(d, &f.name, &scopes, &known, &fns)?;
                     }
                 }
-                check_stmt_idents(&f.body, &f.name, &mut scopes, &known)?;
+                check_stmt_idents(&f.body, &f.name, &mut scopes, &known, &fns)?;
             }
             TopLevel::Global {
                 init: Some(e),
                 name,
                 ..
-            } => check_expr_idents(e, name, &[], &known)?,
+            } => check_expr_idents(e, name, &[], &known, &fns)?,
             _ => {}
         }
     }
@@ -234,8 +234,9 @@ fn check_expr_idents(
     function: &str,
     scopes: &[HashSet<String>],
     known: &HashSet<String>,
+    fns: &HashMap<&str, &FnDecl>,
 ) -> Result<()> {
-    let rec = |x: &Expr| check_expr_idents(x, function, scopes, known);
+    let rec = |x: &Expr| check_expr_idents(x, function, scopes, known, fns);
     match e {
         ExprKind::Ident(n) => {
             if !is_declared(n, scopes, known) {
@@ -267,6 +268,44 @@ fn check_expr_idents(
             rec(b)?;
             rec(c)
         }
+        ExprKind::Spawn(name, arg) => {
+            let Some(target) = fns.get(name.as_str()) else {
+                bail!(
+                    "function '{}': Spawn target '{}' is not a user-defined function",
+                    function,
+                    name
+                );
+            };
+            if target.params.len() > 1 {
+                bail!(
+                    "function '{}': Spawn target '{}' takes {} parameters; Spawn passes at most one argument",
+                    function,
+                    name,
+                    target.params.len()
+                );
+            }
+            if let Some(param) = target.params.first() {
+                if param.ty == Type::F64 {
+                    bail!(
+                        "function '{}': Spawn target '{}' takes an F64 parameter; the Spawn argument is an I64",
+                        function,
+                        name
+                    );
+                }
+                if arg.is_none() && param.default.is_none() {
+                    bail!(
+                        "function '{}': Spawn target '{}' requires an argument: Spawn({}, value)",
+                        function,
+                        name,
+                        name
+                    );
+                }
+            }
+            if let Some(a) = arg {
+                rec(a)?;
+            }
+            Ok(())
+        }
         ExprKind::Call(name, args) => {
             if !is_declared(name, scopes, known) {
                 bail!(
@@ -289,10 +328,47 @@ fn check_stmt_idents(
     function: &str,
     scopes: &mut Vec<HashSet<String>>,
     known: &HashSet<String>,
+    fns: &HashMap<&str, &FnDecl>,
 ) -> Result<()> {
     for stmt in stmts {
         match stmt {
-            StmtKind::ExprStmt(e) => check_expr_idents(e, function, scopes, known)?,
+            StmtKind::ExprStmt(e) => {
+                // Paren-less call `Foo;`: only meaningful for a user function
+                // that needs no arguments and is not shadowed by a variable.
+                if let ExprKind::Ident(name) = e {
+                    let is_var = scopes.iter().any(|s| s.contains(name))
+                        || (known.contains(name) && !fns.contains_key(name.as_str()));
+                    if !is_var {
+                        if let Some(target) = fns.get(name.as_str()) {
+                            let required = target
+                                .params
+                                .iter()
+                                .take_while(|p| p.default.is_none())
+                                .count();
+                            if required > 0 {
+                                bail!(
+                                    "function '{}': paren-less call '{};' needs {} argument(s); write {}(...) with arguments",
+                                    function,
+                                    name,
+                                    required,
+                                    name
+                                );
+                            }
+                        }
+                    }
+                }
+                check_expr_idents(e, function, scopes, known, fns)?;
+            }
+            StmtKind::Try { body, catch_body } => {
+                scopes.push(HashSet::new());
+                check_stmt_idents(body, function, scopes, known, fns)?;
+                scopes.pop();
+                // `except_argv` (I64) is predefined inside catch.
+                scopes.push(["except_argv".to_string()].into_iter().collect());
+                check_stmt_idents(catch_body, function, scopes, known, fns)?;
+                scopes.pop();
+            }
+            StmtKind::Throw(Some(e)) => check_expr_idents(e, function, scopes, known, fns)?,
             StmtKind::VarDecl { name, init, .. } => {
                 // As in C, the declared name is already visible inside its own initializer.
                 scopes
@@ -300,7 +376,7 @@ fn check_stmt_idents(
                     .expect("function scope always exists")
                     .insert(name.clone());
                 if let Some(e) = init {
-                    check_expr_idents(e, function, scopes, known)?;
+                    check_expr_idents(e, function, scopes, known, fns)?;
                 }
             }
             StmtKind::If {
@@ -308,27 +384,27 @@ fn check_stmt_idents(
                 then_branch,
                 else_branch,
             } => {
-                check_expr_idents(cond, function, scopes, known)?;
+                check_expr_idents(cond, function, scopes, known, fns)?;
                 scopes.push(HashSet::new());
-                check_stmt_idents(then_branch, function, scopes, known)?;
+                check_stmt_idents(then_branch, function, scopes, known, fns)?;
                 scopes.pop();
                 if let Some(other) = else_branch {
                     scopes.push(HashSet::new());
-                    check_stmt_idents(other, function, scopes, known)?;
+                    check_stmt_idents(other, function, scopes, known, fns)?;
                     scopes.pop();
                 }
             }
             StmtKind::While { cond, body } => {
-                check_expr_idents(cond, function, scopes, known)?;
+                check_expr_idents(cond, function, scopes, known, fns)?;
                 scopes.push(HashSet::new());
-                check_stmt_idents(body, function, scopes, known)?;
+                check_stmt_idents(body, function, scopes, known, fns)?;
                 scopes.pop();
             }
             StmtKind::DoWhile { body, cond } => {
                 scopes.push(HashSet::new());
-                check_stmt_idents(body, function, scopes, known)?;
+                check_stmt_idents(body, function, scopes, known, fns)?;
                 scopes.pop();
-                check_expr_idents(cond, function, scopes, known)?;
+                check_expr_idents(cond, function, scopes, known, fns)?;
             }
             StmtKind::For {
                 init,
@@ -338,30 +414,36 @@ fn check_stmt_idents(
             } => {
                 scopes.push(HashSet::new());
                 if let Some(i) = init {
-                    check_stmt_idents(std::slice::from_ref(i.as_ref()), function, scopes, known)?;
+                    check_stmt_idents(
+                        std::slice::from_ref(i.as_ref()),
+                        function,
+                        scopes,
+                        known,
+                        fns,
+                    )?;
                 }
                 if let Some(c) = cond {
-                    check_expr_idents(c, function, scopes, known)?;
+                    check_expr_idents(c, function, scopes, known, fns)?;
                 }
                 if let Some(st) = step {
-                    check_expr_idents(st, function, scopes, known)?;
+                    check_expr_idents(st, function, scopes, known, fns)?;
                 }
                 scopes.push(HashSet::new());
-                check_stmt_idents(body, function, scopes, known)?;
+                check_stmt_idents(body, function, scopes, known, fns)?;
                 scopes.pop();
                 scopes.pop();
             }
-            StmtKind::Return(Some(e)) => check_expr_idents(e, function, scopes, known)?,
+            StmtKind::Return(Some(e)) => check_expr_idents(e, function, scopes, known, fns)?,
             StmtKind::Block(body) => {
                 scopes.push(HashSet::new());
-                check_stmt_idents(body, function, scopes, known)?;
+                check_stmt_idents(body, function, scopes, known, fns)?;
                 scopes.pop();
             }
             StmtKind::Switch { subject, cases } => {
-                check_expr_idents(subject, function, scopes, known)?;
+                check_expr_idents(subject, function, scopes, known, fns)?;
                 scopes.push(HashSet::new());
                 for (_, body) in cases {
-                    check_stmt_idents(body, function, scopes, known)?;
+                    check_stmt_idents(body, function, scopes, known, fns)?;
                 }
                 scopes.pop();
             }
@@ -432,6 +514,7 @@ fn check_expr_types(expr: &Expr, types: &HashSet<&str>) -> Result<()> {
             }
             Ok(())
         }
+        ExprKind::Spawn(_, Some(a)) => rec(a),
         _ => Ok(()),
     }
 }
@@ -478,6 +561,11 @@ fn check_stmt_types(stmts: &[Stmt], types: &HashSet<&str>) -> Result<()> {
                 check_stmt_types(body, types)?;
             }
             StmtKind::Block(body) => check_stmt_types(body, types)?,
+            StmtKind::Try { body, catch_body } => {
+                check_stmt_types(body, types)?;
+                check_stmt_types(catch_body, types)?;
+            }
+            StmtKind::Throw(Some(expr)) => check_expr_types(expr, types)?,
             StmtKind::Switch { subject, cases } => {
                 check_expr_types(subject, types)?;
                 for (_, body) in cases {
@@ -556,6 +644,15 @@ fn validate_local_scopes(
                 }
                 scopes.pop();
             }
+            StmtKind::Try { body, catch_body } => {
+                scopes.push(HashSet::new());
+                validate_local_scopes(body, function, scopes)?;
+                scopes.pop();
+                // except_argv is predefined here; redeclaring it is a duplicate.
+                scopes.push(["except_argv".to_string()].into_iter().collect());
+                validate_local_scopes(catch_body, function, scopes)?;
+                scopes.pop();
+            }
             _ => {}
         }
     }
@@ -608,6 +705,10 @@ fn collect_goto_names(
                 for (_, body) in cases {
                     collect_goto_names(body, labels, gotos, function)?;
                 }
+            }
+            StmtKind::Try { body, catch_body } => {
+                collect_goto_names(body, labels, gotos, function)?;
+                collect_goto_names(catch_body, labels, gotos, function)?;
             }
             _ => {}
         }
@@ -662,6 +763,10 @@ fn validate_stmts(
                 *loops -= 1;
             }
             StmtKind::Block(body) => validate_stmts(body, function, loops, switches)?,
+            StmtKind::Try { body, catch_body } => {
+                validate_stmts(body, function, loops, switches)?;
+                validate_stmts(catch_body, function, loops, switches)?;
+            }
             StmtKind::If {
                 then_branch,
                 else_branch,

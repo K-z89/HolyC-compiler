@@ -30,6 +30,9 @@ pub enum Tok {
     KwExtern,
     KwPublic,
     KwImport,
+    KwTry,
+    KwCatch,
+    KwThrow,
 
     // builtin types (HolyC's signature type-naming convention)
     TyU0,
@@ -424,6 +427,9 @@ impl<'a> Lexer<'a> {
             "extern" => Tok::KwExtern,
             "public" => Tok::KwPublic,
             "import" => Tok::KwImport,
+            "try" => Tok::KwTry,
+            "catch" => Tok::KwCatch,
+            "throw" => Tok::KwThrow,
             "U0" => Tok::TyU0,
             "U8" => Tok::TyU8,
             "U16" => Tok::TyU16,

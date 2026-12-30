@@ -8,6 +8,7 @@ pub mod lexer;
 pub mod optimize;
 pub mod parser;
 pub mod preprocess;
+pub mod repl;
 pub mod runtime;
 pub mod semantic;
 pub mod ssa;

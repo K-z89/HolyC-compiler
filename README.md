@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="assets/banner.webp" alt="holycc — the HolyC compiler" width="100%">
+</p>
+
 <div align="center">
 
-<img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRm21PUut8Ac_veSD61EopH9kuKJ83KhluHws4fS-0Ozg&s=10" width="160" alt="HolyC logo">
+<img src="assets/logo.webp" width="160" alt="holycc mascot">
 
 ```
  ╦ ╦╔═╗╦  ╦ ╦╔═╗╔═╗
@@ -15,9 +19,9 @@
 **HolyC → C with GNU extensions → native binary. Written in 🦀 Rust. Blessed by 🔥 SSA.**
 
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-10.7.1-blueviolet?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-10.8.0-blueviolet?style=for-the-badge)](CHANGELOG.md)
 [![Backend](https://img.shields.io/badge/backend-GNU_C-00599C?style=for-the-badge&logo=c&logoColor=white)](#-how-it-works)
-[![Tests](https://img.shields.io/badge/tests-119%20passing-brightgreen?style=for-the-badge)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-152%20passing-brightgreen?style=for-the-badge)](#-testing)
 [![Tribute](https://img.shields.io/badge/in%20memory%20of-Terry%20A.%20Davis-gold?style=for-the-badge)](#-in-loving-memory-terry-a-davis)
 
 [🚀 Quick start](#-quick-start) ·
@@ -111,7 +115,7 @@ He passed away in August 2018. 🕊️
 | 🎯 **Goal** | Run HolyC on Linux/Unix, today, with no VM |
 | 🦀 **Written in** | Rust (only dependencies: `anyhow`, `clap`) |
 | 🧩 **Backend** | GNU C extensions → GCC or Clang |
-| 🧪 **Safety net** | 119 tests, differential fuzzing, golden-output examples |
+| 🧪 **Safety net** | 152 tests, differential fuzzing, golden-output examples |
 | 🚫 **Not** | A TempleOS emulator, ring-0 runtime or JIT (see [Limitations](#-limitations)) |
 
 ### 🏗️ How it works
@@ -365,7 +369,9 @@ let c_source = holyc_compiler::compile_file_to_c(path, &include_dirs)?;
 
 holycc targets GCC/Clang-compatible C output, not a TempleOS clone.
 
-- ❌ Not supported: calling a function without parentheses (`Foo;`), `try`/`catch`/`throw`, class inheritance, `lock`, `Spawn`, inline `asm {}`, macro stringification (`#`) and token pasting (`##`)
+- ❌ Not supported: class inheritance, `lock`, inline `asm {}`
+- ✅ New in 10.8.0: `try`/`catch`/`throw` (the thrown value is `except_argv`, an `I64`, inside `catch`; bare `throw;` rethrows; an uncaught throw prints the value and exits nonzero), `Spawn(Func, arg)` / `Spawn(&Func, arg)` on a new thread with `Wait(handle)` to join, paren-less calls (`Foo;`), macro stringification (`#param`) and token pasting (`a##b`), and an interactive shell via `holycc repl`
+- ⚠️ Exceptions lower to `setjmp`/`longjmp`: a non-`volatile` local modified inside `try` and read in `catch` may hold a stale value — pass data through `except_argv`, globals or the heap. `Spawn` targets take at most one `I64`-sized argument
 - ✅ Supported with limits: `goto` and labels; `switch` ranges (`start...end`, up to 10,000 values); multi-character constants (up to 8 characters)
 - 🏛️ TempleOS-specific facilities (graphics routines, ring-0 execution, compile-and-run-immediately JIT shell) are out of scope
 - 🔎 The generated code uses GNU C extensions and C11 features; use GCC or Clang in a compatible mode, not a strict ISO C99 compiler
@@ -452,9 +458,13 @@ Every release, in detail: [CHANGELOG.md](CHANGELOG.md).
 
 # 🇮🇷 نسخه‌ی فارسی
 
+<p align="center">
+  <img src="assets/banner.webp" alt="holycc — the HolyC compiler" width="100%">
+</p>
+
 <div align="center">
 
-<img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRm21PUut8Ac_veSD61EopH9kuKJ83KhluHws4fS-0Ozg&s=10" width="160" alt="HolyC logo">
+<img src="assets/logo.webp" width="160" alt="holycc mascot">
 
 ### ✝️ 𝕳𝖔𝖑𝖞𝕮𝕮 ✝️
 **کامپایلر مقدس HolyC، نوشته‌شده با 🦀 راست**

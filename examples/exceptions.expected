@@ -1,0 +1,5 @@
+risky ok 3
+caught 42
+inner caught, rethrowing
+outer caught 1
+done

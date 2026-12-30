@@ -1,5 +1,38 @@
 ## Unreleased
 
+## 10.8.0 — exceptions, Spawn, shell style, REPL
+
+- Added TempleOS-style exceptions: `try { ... } catch { ... }`, `throw(expr);`
+  and bare `throw;` to rethrow. Inside `catch` the thrown value is the
+  predefined `I64` variable `except_argv` (TempleOS `Fs->except_argv`).
+  Lowered to `setjmp`/`longjmp` with a thread-local handler stack; nested
+  `try`, throwing from called functions, and `return`/`break`/`continue`
+  out of a `try` all unwind correctly. An uncaught throw prints
+  `Unhandled exception: 'Oops' (…)` and exits nonzero. Caveat: locals
+  modified inside `try` and read in `catch` may be stale (the classic
+  `setjmp` rule) — use `except_argv`, globals or the heap.
+- Added `Spawn(Func, arg)` / `Spawn(&Func, arg)` / `Spawn(Func)`: runs a
+  user function (zero or one non-`F64` parameter) on a new pthread and
+  returns an `I64` handle; `Wait(handle)` joins it. `-pthread` is linked
+  automatically when `Spawn` is used.
+- Added paren-less function calls as statements (`Foo;`) for functions
+  with no required arguments, HolyC shell style, with a helpful error
+  when arguments are required.
+- Added preprocessor macro stringification (`#param`, unexpanded argument
+  text) and token pasting (`a ## b`, chainable) in `#define` bodies.
+- Added `holycc repl`: an interactive HolyC shell that accumulates
+  declarations and statements, recompiles and reruns the session after
+  each chunk printing only new output, supports multi-line blocks,
+  `:help`, `:reset`, `:quit`/`:exit`, and rolls back bad input. Bare
+  expressions print their value. The input file argument is now optional
+  in the CLI (validated manually) so existing invocations are unchanged.
+- Fixed: the type checker now keeps the array type of global arrays, so
+  indexing a global array inside a function no longer errors.
+- New examples: `examples/exceptions.HC`, `examples/spawn.HC`,
+  `examples/shell-style.HC` (each with `.expected`, run by the e2e suite
+  with and without `--ssa-opt`).
+
+
 - Added HolyC control-flow support for `goto`/labels and `case start...end:` ranges, with function-local target validation and end-to-end coverage.
 - Refactor: AST enums renamed to `ExprKind` / `StmtKind`; `Expr` and `Stmt` remain as type aliases, so existing signatures keep working.
 - Verified with Rust 1.75: `cargo build --all-targets` (warnings denied) and `cargo test` (all suites) pass; every example matches its expected output with and without `--ssa-opt`.

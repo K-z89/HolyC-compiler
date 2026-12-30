@@ -709,6 +709,22 @@ impl Builder {
                     self.edge(dispatch, after);
                     incoming = vec![after];
                 }
+                StmtKind::Try { body, catch_body } => {
+                    // Any statement in the try body may throw into catch;
+                    // approximate with an edge from try entry to catch.
+                    let entry = self.block("try");
+                    self.connect(&incoming, entry);
+                    let catch = self.block("catch");
+                    self.edge(entry, catch);
+                    let mut out = self.list(body, vec![entry], lp, switch_break);
+                    out.extend(self.list(catch_body, vec![catch], lp, switch_break));
+                    incoming = out;
+                }
+                StmtKind::Throw(_) => {
+                    let b = self.block("throw");
+                    self.connect(&incoming, b);
+                    incoming.clear();
+                }
                 StmtKind::Break => {
                     let b = self.block("break");
                     self.connect(&incoming, b);

@@ -155,6 +155,12 @@ fn scan_stmts(stmts: &[Stmt], info: &mut ScanInfo) {
             | StmtKind::Goto(_)
             | StmtKind::Label(_) => {}
             StmtKind::Block(b) => scan_stmts(b, info),
+            StmtKind::Try { body, catch_body } => {
+                scan_stmts(body, info);
+                scan_stmts(catch_body, info);
+            }
+            StmtKind::Throw(Some(e)) => scan_expr(e, info),
+            StmtKind::Throw(None) => {}
             StmtKind::Switch { subject, cases } => {
                 scan_expr(subject, info);
                 for (_, body) in cases {
@@ -195,6 +201,12 @@ fn scan_expr(e: &Expr, info: &mut ScanInfo) {
         ExprKind::Call(name, args) => {
             info.identifiers.insert(name.clone());
             for a in args {
+                scan_expr(a, info);
+            }
+        }
+        ExprKind::Spawn(name, arg) => {
+            info.identifiers.insert(name.clone());
+            if let Some(a) = arg {
                 scan_expr(a, info);
             }
         }

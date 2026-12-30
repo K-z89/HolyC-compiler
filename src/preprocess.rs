@@ -4,7 +4,8 @@
 //! `#define NAME replacement`, `#undef NAME`, `#ifdef NAME`, `#ifndef NAME`,
 //! `#else`, `#endif` and `#include "file.HC"` (treated as `import "file.HC";`).
 //!
-//! Object-like and fixed/variadic function-like macros are supported. Substitution
+//! Object-like and fixed/variadic function-like macros are supported, including
+//! `#param` stringification and `a ## b` token pasting in macro bodies. Substitution
 //! is token-aware: literals and comments are never changed. Expansion is bounded.
 //! Every directive line is replaced by an empty line (or the generated
 //! `import` statement), so line numbers in later diagnostics stay correct.
@@ -520,15 +521,18 @@ fn expand_function_macros(
                             args.len()
                         );
                     }
-                    let mut expanded = replacement.clone();
-                    for (idx, param) in params.iter().enumerate() {
-                        let value = if *variadic && idx + 1 == params.len() {
-                            args[idx..].join(", ")
-                        } else {
-                            args.get(idx).cloned().unwrap_or_default()
-                        };
-                        expanded = replace_identifier(&expanded, param, &value);
-                    }
+                    let values: Vec<String> = params
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, _)| {
+                            if *variadic && idx + 1 == params.len() {
+                                args[idx..].join(", ")
+                            } else {
+                                args.get(idx).cloned().unwrap_or_default()
+                            }
+                        })
+                        .collect();
+                    let expanded = expand_macro_body(replacement, params, &values, &name)?;
                     out.push_str(&expand_function_macros(
                         &expanded,
                         macros,
@@ -544,6 +548,177 @@ fn expand_function_macros(
             continue;
         }
         out.push(chars[i]);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// Substitute parameters into a function-like macro body, honouring the
+/// C preprocessor operators:
+///   `#param`  stringifies the *unexpanded* argument text (whitespace runs
+///             collapse to one space; quotes and backslashes are escaped);
+///   `a ## b`  pastes two tokens into one (operands may be parameters,
+///             whose unexpanded argument text is used, or literal tokens).
+/// Plain parameter uses substitute the argument as written; the caller
+/// rescans the result, so macro calls inside arguments still expand.
+fn expand_macro_body(
+    replacement: &str,
+    params: &[String],
+    values: &[String],
+    macro_name: &str,
+) -> Result<String> {
+    let value_of = |name: &str| -> Option<&str> {
+        params
+            .iter()
+            .position(|p| p == name)
+            .map(|idx| values[idx].as_str())
+    };
+    let chars: Vec<char> = replacement.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+
+    // Reads one paste operand at `i` (identifier, number or quoted literal),
+    // returning its text with parameters replaced by their raw argument.
+    fn read_operand<'a>(
+        chars: &[char],
+        i: &mut usize,
+        value_of: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Option<String> {
+        while *i < chars.len() && chars[*i].is_whitespace() {
+            *i += 1;
+        }
+        let c = *chars.get(*i)?;
+        if is_ident_start(c) {
+            let start = *i;
+            while *i < chars.len() && is_ident_char(chars[*i]) {
+                *i += 1;
+            }
+            let word: String = chars[start..*i].iter().collect();
+            Some(
+                value_of(&word)
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or(word),
+            )
+        } else if c.is_ascii_digit() {
+            let start = *i;
+            while *i < chars.len() && (is_ident_char(chars[*i]) || chars[*i] == '.') {
+                *i += 1;
+            }
+            Some(chars[start..*i].iter().collect())
+        } else if c == '"' || c == '\'' {
+            let mut text = String::new();
+            copy_quoted(chars, i, &mut text);
+            Some(text)
+        } else {
+            None
+        }
+    }
+
+    // True when chars[i..] starts a `##` paste operator (whitespace allowed
+    // between the two `#` tokens, as in C).
+    fn at_paste(chars: &[char], mut i: usize) -> bool {
+        if chars.get(i) != Some(&'#') {
+            return false;
+        }
+        i += 1;
+        while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+            i += 1;
+        }
+        chars.get(i) == Some(&'#')
+    }
+
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' {
+            copy_quoted(&chars, &mut i, &mut out);
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            out.extend(&chars[i..]);
+            break;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            out.push_str("/*");
+            i += 2;
+            while i < chars.len() {
+                out.push(chars[i]);
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    out.push('/');
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '#' {
+            if at_paste(&chars, i) {
+                bail!("macro {macro_name}: '##' cannot appear at the start of a replacement list");
+            }
+            // Stringification: `#param`.
+            let mut j = i + 1;
+            while chars.get(j).is_some_and(|c| c.is_whitespace()) {
+                j += 1;
+            }
+            let start = j;
+            while chars.get(j).is_some_and(|&c| is_ident_char(c)) {
+                j += 1;
+            }
+            let word: String = chars[start..j].iter().collect();
+            let Some(raw) = value_of(&word) else {
+                bail!(
+                    "macro {macro_name}: '#' must be followed by a parameter name, found '{word}'"
+                );
+            };
+            out.push('"');
+            let mut pending_space = false;
+            for ch in raw.trim().chars() {
+                if ch.is_whitespace() {
+                    pending_space = true;
+                    continue;
+                }
+                if pending_space {
+                    out.push(' ');
+                    pending_space = false;
+                }
+                if ch == '"' || ch == '\\' {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out.push('"');
+            i = j;
+            continue;
+        }
+        if is_ident_start(c) || c.is_ascii_digit() {
+            let Some(mut token) = read_operand(&chars, &mut i, &value_of) else {
+                unreachable!("ident/digit starts an operand");
+            };
+            // Token pasting, possibly chained: a ## b ## c.
+            loop {
+                let mut j = i;
+                while chars.get(j).is_some_and(|c| c.is_whitespace()) {
+                    j += 1;
+                }
+                if !at_paste(&chars, j) {
+                    break;
+                }
+                // Consume `##` (and whitespace around it).
+                j += 1;
+                while chars.get(j).is_some_and(|c| c.is_whitespace()) {
+                    j += 1;
+                }
+                j += 1; // second '#'
+                i = j;
+                let Some(rhs) = read_operand(&chars, &mut i, &value_of) else {
+                    bail!("macro {macro_name}: '##' must be followed by a token to paste");
+                };
+                token.push_str(&rhs);
+            }
+            out.push_str(&token);
+            continue;
+        }
+        out.push(c);
         i += 1;
     }
     Ok(out)
@@ -633,6 +808,7 @@ fn copy_quoted(chars: &[char], i: &mut usize, out: &mut String) {
     }
 }
 
+#[cfg(test)]
 fn replace_identifier(source: &str, name: &str, value: &str) -> String {
     let chars: Vec<char> = source.chars().collect();
     let mut out = String::new();

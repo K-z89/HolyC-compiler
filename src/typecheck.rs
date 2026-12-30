@@ -17,8 +17,18 @@ pub fn validate(program: &[TopLevel]) -> Result<()> {
     let mut classes = HashMap::new();
     for item in program {
         match item {
-            TopLevel::Global { ty, name, .. } => {
-                globals.insert(name.clone(), ty.clone());
+            TopLevel::Global {
+                ty,
+                name,
+                array_len,
+                ..
+            } => {
+                let effective = if let Some(n) = array_len {
+                    Type::Array(Box::new(ty.clone()), *n)
+                } else {
+                    ty.clone()
+                };
+                globals.insert(name.clone(), effective);
             }
             TopLevel::Fn(f) => {
                 functions.entry(f.name.clone()).or_insert(Signature {
@@ -222,6 +232,12 @@ impl Checker<'_> {
                     Err(self.err("incompatible ternary branches"))
                 }
             }
+            Spawn(_, arg) => {
+                if let Some(a) = arg {
+                    self.expr(a)?;
+                }
+                Ok(Type::I64)
+            }
             Call(n, args) => {
                 if let Some(sig) = self.functions.get(n) {
                     if args.len() > sig.params.len() || args.len() < sig.required {
@@ -399,6 +415,23 @@ impl Checker<'_> {
                     }
                 },
                 StmtKind::Block(b) => self.nested(b)?,
+                StmtKind::Try { body, catch_body } => {
+                    self.nested(body)?;
+                    // except_argv (I64) is predefined inside catch.
+                    self.scopes.push(
+                        [("except_argv".to_string(), Type::I64)]
+                            .into_iter()
+                            .collect(),
+                    );
+                    let r = self.stmts(catch_body);
+                    self.scopes.pop();
+                    r?;
+                }
+                StmtKind::Throw(v) => {
+                    if let Some(e) = v {
+                        self.expr(e)?;
+                    }
+                }
                 StmtKind::Switch { subject, cases } => {
                     if !integer(&self.expr(subject)?) {
                         return Err(self.err("switch expression must be integer"));
